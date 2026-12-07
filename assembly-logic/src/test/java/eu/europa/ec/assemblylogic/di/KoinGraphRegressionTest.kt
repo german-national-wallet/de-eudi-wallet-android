@@ -17,6 +17,7 @@
 package eu.europa.ec.assemblylogic.di
 
 import android.security.keystore.UserNotAuthenticatedException
+import eu.europa.ec.authenticationlogic.controller.appattestation.AppAttestationController
 import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.businesslogic.controller.storage.EncryptedPrefsController
 import org.junit.After
@@ -33,13 +34,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.sprind.wallet.analyticslogic.controller.Telemetry
+import org.sprind.wallet.authenticationlogic.controller.rwsca.RwscaController
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.businesslogic.controller.storage.EncryptedPrefsUnavailableException
 import org.sprind.wallet.commonfeature.interactor.MdvmInteractor
 import org.sprind.wallet.corelogic.config.PidConfigurationOverridesProvider
 import org.sprind.wallet.pushnotificationsfeature.dispatcher.FcmMessageDispatcher
 import org.sprind.wallet.pushnotificationsfeature.interactor.PushNotificationsInteractor
-import org.sprind.wallet.pushnotificationsfeature.service.FcmRegistrationRecovery
+import org.sprind.wallet.pushnotificationsfeature.service.FcmRegistrationSync
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = android.app.Application::class)
@@ -66,8 +68,11 @@ class KoinGraphRegressionTest {
         assertNotNull(koin.get<MdvmInteractor>())
         assertNotNull(koin.get<WalletRevocationStore>())
         assertNotNull(koin.get<PushNotificationsInteractor>())
-        assertNotNull(koin.get<FcmRegistrationRecovery>())
+        assertNotNull(koin.get<FcmRegistrationSync>())
         assertNotNull(koin.get<PidConfigurationOverridesProvider>())
+        // Both reach the MDVM through WalletRevocationConfirmer.
+        assertNotNull(koin.get<RwscaController>())
+        assertNotNull(koin.get<AppAttestationController>())
     }
 
     @Test
@@ -93,7 +98,7 @@ class KoinGraphRegressionTest {
         assertNotNull(koin.get<FcmMessageDispatcher>())
         assertNotNull(koin.get<PushNotificationsInteractor>())
         assertNotNull(koin.get<WalletRevocationStore>())
-        // What MainActivity injects for the resume retry.
-        assertNotNull(koin.get<FcmRegistrationRecovery>())
+        // What MainActivity injects for the push registration sync.
+        assertNotNull(koin.get<FcmRegistrationSync>())
     }
 }

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,7 +16,6 @@ import eu.europa.ec.uilogic.component.content.ContentHeaderConfig
 import eu.europa.ec.uilogic.component.preview.PreviewTheme
 import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPreviews
 import eu.europa.ec.uilogic.component.utils.SIZE_100
-import eu.europa.ec.uilogic.component.wrap.TextConfig
 
 @Composable
 fun SuccessView(
@@ -31,7 +29,6 @@ fun SuccessView(
             modifier = Modifier.fillMaxWidth(),
             config = ContentHeaderConfig(
                 title = title,
-                titleTextConfig = TextConfig(MaterialTheme.typography.titleLarge),
             ),
         )
         Box(

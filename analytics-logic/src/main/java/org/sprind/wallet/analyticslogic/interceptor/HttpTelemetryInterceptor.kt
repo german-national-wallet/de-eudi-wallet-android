@@ -184,8 +184,9 @@ class HttpTelemetryInterceptor(private val telemetry: Telemetry) : Interceptor {
      * a unique {@link AttributeKey} for each header name, allowing distinction between request
      * and response headers.
      *
-     * Headers named in {@link RedactedKeys} have their value replaced with a placeholder, so the
-     * header is still visible in telemetry but its value never leaves the device.
+     * Headers that {@link RedactedKeys#isRedactedForExport} hides have their value replaced with a
+     * placeholder on every flavor, so the header is still visible in telemetry but its value never
+     * leaves the device.
      *
      * @param logBuilder The OpenTelemetry {@link LogRecordBuilder} to which the header
      *                   attributes will be added.
@@ -206,7 +207,7 @@ class HttpTelemetryInterceptor(private val telemetry: Telemetry) : Interceptor {
         attributeKeyFactory: (String) -> AttributeKey<String>
     ) {
         headers.forEach { (headerName, value) ->
-            val logged = if (RedactedKeys.isRedacted(headerName)) RedactedKeys.REDACTED else value
+            val logged = if (RedactedKeys.isRedactedForExport(headerName)) RedactedKeys.REDACTED else value
             logBuilder.setAttribute(attributeKeyFactory(headerName), logged)
         }
     }

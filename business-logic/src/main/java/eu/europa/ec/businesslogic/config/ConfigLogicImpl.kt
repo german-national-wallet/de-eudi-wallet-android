@@ -15,12 +15,19 @@ interface LogConfig {
      */
     val isLogWriterEnabled: Boolean
 
+    /**
+     * Whether the last minutes of logs are kept in memory, so the user can send them as a
+     * diagnostic report from an error dialog. Independent of the two local outputs above.
+     */
+    val isRecentLogsBufferEnabled: Boolean
+
 }
 
 /**
- * Default values are false
+ * The local outputs are off by default, the recent logs buffer is on in every flavor.
  */
 class LogConfigImpl(
     override val isLogcatEnabled: Boolean = false,
     override val isLogWriterEnabled: Boolean = false,
+    override val isRecentLogsBufferEnabled: Boolean = true,
 ) : LogConfig

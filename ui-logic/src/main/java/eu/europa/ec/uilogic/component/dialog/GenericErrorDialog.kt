@@ -10,20 +10,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.net.toUri
 import eu.europa.ec.resourceslogic.R
+import eu.europa.ec.resourceslogic.provider.markdownToAnnotatedString
 import eu.europa.ec.resourceslogic.theme.values.ThemeColors
 import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.IconData
@@ -43,6 +47,12 @@ import eu.europa.ec.uilogic.component.wrap.WrapIcon
 import eu.europa.ec.uilogic.component.wrap.WrapText
 import org.sprind.wallet.resourceslogic.theme.values.ThemeTextStyles
 import org.sprind.wallet.uilogic.component.ScrollFadeColumn
+import org.sprind.wallet.uilogic.component.dialog.ErrorSupport
+import org.sprind.wallet.uilogic.component.dialog.ErrorSupportActions
+import org.sprind.wallet.uilogic.component.dialog.ErrorSupportButtons
+import org.sprind.wallet.uilogic.component.dialog.LocalErrorSupportActions
+import org.sprind.wallet.uilogic.component.dialog.TechnicalErrorDetails
+import org.sprind.wallet.uilogic.component.dialog.forTrace
 
 /**
  * @property bodyTextArgs Format arguments for [bodyTextRes], for a body with placeholders.
@@ -70,15 +80,29 @@ data class GenericErrorDialogConfig(
 fun GenericErrorDialog(
     config: GenericErrorDialogConfig,
 ) {
+    val errorSupportActions = LocalErrorSupportActions.current
+    val errorSupport = remember(config.traceId, errorSupportActions) {
+        config.traceId?.let { errorSupportActions?.forTrace(it) }
+    }
+    // The generic paragraph has a variant that explains the diagnostic report, for when it is offered.
+    val bodyTextRes = if (
+        errorSupport?.sendDiagnosticReport != null && config.bodyTextRes == R.string.global_error_paragraph
+    ) {
+        R.string.global_error_paragraph_logs
+    } else {
+        config.bodyTextRes
+    }
     GenericErrorDialog(
         config = config,
+        errorSupport = errorSupport,
         title = stringResource(config.titleRes),
         // Without args the text is not run through String.format, so a literal '%' stays safe.
+        // Markdown bold (`**text**`) from the design tokens is styled, as for getMarkdownString.
         bodyText = if (config.bodyTextArgs.isEmpty()) {
-            stringResource(config.bodyTextRes)
+            stringResource(bodyTextRes)
         } else {
-            stringResource(config.bodyTextRes, *config.bodyTextArgs.toTypedArray())
-        },
+            stringResource(bodyTextRes, *config.bodyTextArgs.toTypedArray())
+        }.markdownToAnnotatedString(),
         primaryButtonText = config.primaryButtonTextRes?.let { stringResource(it) },
         secondaryButtonText = config.secondaryButtonTextRes?.let { stringResource(it) },
         tertiaryButtonText = config.tertiaryButtonTextRes?.let { stringResource(it) },
@@ -88,8 +112,9 @@ fun GenericErrorDialog(
 @Composable
 private fun GenericErrorDialog(
     config: GenericErrorDialogConfig,
+    errorSupport: ErrorSupport?,
     title: String,
-    bodyText: String,
+    bodyText: AnnotatedString,
     primaryButtonText: String?,
     secondaryButtonText: String?,
     tertiaryButtonText: String?,
@@ -154,27 +179,14 @@ private fun GenericErrorDialog(
                             )
                         )
 
-                        // Selectable so support references can be copied (long press).
-                        SelectionContainer {
-                            Column(verticalArrangement = Arrangement.spacedBy(SPACING_SMALL.dp)) {
-                                config.errorCode?.let { errorCode ->
-                                    SupportReference(
-                                        label = stringResource(R.string.global_error_code_title),
-                                        value = errorCode,
-                                    )
-                                }
-                                config.traceId?.let { traceId ->
-                                    SupportReference(
-                                        label = stringResource(R.string.global_trace_id_title),
-                                        value = traceId,
-                                    )
-                                }
-                            }
-                        }
+                        TechnicalErrorDetails(errorCode = config.errorCode, traceId = config.traceId)
                     }
                 }
 
-                if (primaryButtonText != null || secondaryButtonText != null || tertiaryButtonText != null) {
+                val hasSupportButtons = errorSupport?.hasButtons == true
+                if (primaryButtonText != null || secondaryButtonText != null || tertiaryButtonText != null ||
+                    hasSupportButtons
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -203,6 +215,7 @@ private fun GenericErrorDialog(
                                 onClick = config.onTertiaryButtonClick,
                             )
                         }
+                        errorSupport?.let { ErrorSupportButtons(it) }
                     }
                 } else {
                     Spacer(modifier = Modifier.height(SPACING_LARGE.dp))
@@ -212,22 +225,8 @@ private fun GenericErrorDialog(
     }
 }
 
-/** A "Label:" / value pair such as the error code or trace ID, as in the Figma sheets. */
 @Composable
-private fun SupportReference(label: String, value: String) {
-    WrapText(
-        modifier = Modifier.fillMaxWidth(),
-        text = "$label:\n$value",
-        textConfig = TextConfig(
-            maxLines = Int.MAX_VALUE,
-            style = MaterialTheme.typography.bodyMedium,
-            color = ThemeColors.onBackgroundVariant,
-        )
-    )
-}
-
-@Composable
-private fun DialogButton(
+internal fun DialogButton(
     text: String,
     type: ButtonType,
     onClick: () -> Unit,
@@ -290,6 +289,19 @@ private fun GenericErrorDialogWithErrorCodeAndTraceIdTextPreview() {
 
 @ThemeModeWithGermanAndEnglishPreviews
 @Composable
+private fun GenericErrorDialogWithSupportActionsPreview() {
+    CompositionLocalProvider(
+        LocalErrorSupportActions provides ErrorSupportActions(
+            supportFormUri = { "https://example.invalid/form?trace_id=$it".toUri() },
+            sendDiagnosticReport = {},
+        )
+    ) {
+        GenericErrorDialogWithErrorCodeAndTraceIdTextPreview()
+    }
+}
+
+@ThemeModeWithGermanAndEnglishPreviews
+@Composable
 private fun GenericErrorDialogWithoutPrimaryButtonPreview() {
     PreviewTheme {
         GenericErrorDialog(
@@ -329,7 +341,7 @@ private fun GenericErrorDialogNoInternetPreview() {
                 titleRes = R.string.global_no_internet_error_title,
                 bodyTextRes = R.string.global_no_internet_error_paragraph,
                 primaryButtonTextRes = R.string.global_no_internet_error_prim_button,
-                secondaryButtonTextRes = R.string.global_no_internet_error_sec_button,
+                secondaryButtonTextRes = R.string.global_no_internet_error_sec_button_android,
                 tertiaryButtonTextRes = R.string.global_close_button,
                 iconData = AppIcons.Warning,
                 bodyTextAlign = TextAlign.Center,

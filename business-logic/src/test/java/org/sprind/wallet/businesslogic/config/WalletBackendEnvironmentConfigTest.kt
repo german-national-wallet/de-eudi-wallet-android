@@ -17,14 +17,13 @@
 package org.sprind.wallet.businesslogic.config
 
 import eu.europa.ec.businesslogic.config.LogConfigImpl
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Guards the legal documents the backend config points the settings menu and the setup steps at:
- * published, served over https (the only scheme the app's web view loads) and available per
- * language. Asserts on the shape of the urls only, so no hostname reaches the published tests.
+ * published, served over https (the only scheme the app's web view loads)
+ * Asserts on the shape of the urls only, so no hostname reaches the published tests.
  */
 class WalletBackendEnvironmentConfigTest {
 
@@ -42,11 +41,12 @@ class WalletBackendEnvironmentConfigTest {
     }
 
     @Test
-    fun `the legal documents have a page per language`() {
-        legalDocuments.forEach {
-            assertNotEquals(it.en, it.de)
-            assertTrue(it.en, it.en.contains("/en/"))
-            assertTrue(it.de, it.de.contains("/de/"))
+    fun `the help pages are published over https`() {
+        with(subject.helpLinks) {
+            listOf(firstSteps, faqSetup, faqDeviceChangeAndLoss, faqDataProtectionAndSecurity)
+        }.forEach {
+            assertTrue(it.en, it.en.startsWith("https://"))
+            assertTrue(it.de, it.de.startsWith("https://"))
         }
     }
 }

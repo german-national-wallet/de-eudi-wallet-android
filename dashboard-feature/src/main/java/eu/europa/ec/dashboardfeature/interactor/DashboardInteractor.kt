@@ -58,12 +58,15 @@ interface DashboardInteractor {
     /** The credential catalogue's pages, one per supported language. */
     fun getCredentialCatalogueUrl(): LocalizedUrl
 
+    /** The first steps guide the dashboard's help action opens, one per supported language. */
+    fun getFirstStepsUrl(): LocalizedUrl
+
     fun retrieveLogFileUris(): ArrayList<Uri>
     fun getIssuedDocuments(): Flow<DashboardInteractorGetIssuedDocumentsPartialState>
 
     /**
      * Delegates to [WalletCoreDocumentsController.resolvePreferredPidConfigurations].
-     * Resolves the preferred (beta-first) PID configuration IDs to issue, based
+     * Resolves the preferred PID configuration IDs to issue, based
      * on what the PID issuer actually advertises.
      */
     suspend fun resolvePreferredPidConfigurations():
@@ -77,7 +80,7 @@ class DashboardInteractorImpl(
     private val resourceProvider: ResourceProvider,
     private val hardwareKeyStorageController: HardwareKeyStorageController,
 ) : DashboardInteractor {
-    private val logTag = javaClass.simpleName
+    private val logTag = "DashboardInteractor"
     private val genericErrorMsg
         get() = resourceProvider.genericErrorMessage()
 
@@ -86,6 +89,8 @@ class DashboardInteractorImpl(
     override fun isSimulatedEidCardEnabled(): Boolean = configLogic.isSimulatedEidCardEnabled
 
     override fun getCredentialCatalogueUrl(): LocalizedUrl = configLogic.credentialCatalogueUrl
+
+    override fun getFirstStepsUrl(): LocalizedUrl = configLogic.helpLinks.firstSteps
 
     override fun retrieveLogFileUris(): ArrayList<Uri> {
         return ArrayList(logController.retrieveLogFileUris())
@@ -107,7 +112,7 @@ class DashboardInteractorImpl(
                     .partition { it.toDocumentIdentifier().isPid }
                 val eaaCardData = eaaDocuments
                     .sortedBy { it.issuedAt }
-                    .map { it.toEaaCardData(Locale.getDefault()) }
+                    .map { it.toEaaCardData(Locale.getDefault(), providerName = null) }
                 emit(
                     DashboardInteractorGetIssuedDocumentsPartialState.Success(
                         pidDocument = pidDocuments.firstOrNull(),

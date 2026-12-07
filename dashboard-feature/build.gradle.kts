@@ -33,6 +33,7 @@ moduleConfig {
 
 dependencies {
     implementation(project(LibraryModule.Core.path))
+    testImplementation(libs.androidx.compose.ui.test)
 }
 
 excludeFromKoverReport(

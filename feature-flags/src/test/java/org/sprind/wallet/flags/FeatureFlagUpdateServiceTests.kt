@@ -137,8 +137,7 @@ class FeatureFlagUpdateServiceTests {
                 "l": false,
                 "version": 1,
                 "type": "JSON",
-                "value": "{\"color\":\"grey\",\"size\":42,\"other\":\"unknown\"}",
-                "strategies": []
+                "value": "{\"color\":\"grey\",\"size\":42,\"other\":\"unknown\"}"
               },
               {
                 "id": "38ac891e-51e0-4f00-a6ff-87f76ec01601",
@@ -146,8 +145,7 @@ class FeatureFlagUpdateServiceTests {
                 "l": false,
                 "version": 1,
                 "type": "STRING",
-                "value": "green",
-                "strategies": []
+                "value": "green"
               },
               {
                 "id": "b939f899-b4e9-4185-b5de-af28703d48ca",
@@ -155,8 +153,7 @@ class FeatureFlagUpdateServiceTests {
                 "l": false,
                 "version": 2,
                 "type": "BOOLEAN",
-                "value": true,
-                "strategies": []
+                "value": true
               },
               {
                 "id": "0827f3af-a512-4092-b8e4-cd9f01d6c0c8",
@@ -164,8 +161,7 @@ class FeatureFlagUpdateServiceTests {
                 "l": false,
                 "version": 1,
                 "type": "NUMBER",
-                "value": 7,
-                "strategies": []
+                "value": 7
               }
             ]
           }

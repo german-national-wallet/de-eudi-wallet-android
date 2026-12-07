@@ -30,12 +30,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import eu.europa.ec.businesslogic.extension.toUri
 import eu.europa.ec.uilogic.component.utils.LifecycleEffect
 import eu.europa.ec.uilogic.component.utils.OneTimeLaunchedEffect
 import eu.europa.ec.uilogic.extension.finish
 import eu.europa.ec.uilogic.navigation.ModuleRoute
 import org.sprind.wallet.cardreaderfeature.ui.document.privacy.PrivacyPolicyRoute
+import org.sprind.wallet.uilogic.navigation.HelpPageRoute
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.onEach
 import org.sprind.wallet.cardreaderfeature.nfc.CardReaderNfcDispatcher
@@ -86,12 +86,6 @@ internal fun ReadCardScreen(
                 Effect.ShowKeyboard -> keyboardController?.show()
                 Effect.RestartNfcReader -> nfcDispatcher.restart()
                 Effect.OpenNfcSettings -> context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
-                is Effect.StartCall -> {
-                    val intent = Intent(Intent.ACTION_DIAL).apply {
-                        data = "tel:${effect.phoneNumber}".toUri()
-                    }
-                    context.startActivity(intent)
-                }
             }
         }.collect()
     }
@@ -158,6 +152,9 @@ private fun handleNavigationEffect(
 
         is Effect.Navigation.NavigateToPrivacyPolicy ->
             navController.navigate(PrivacyPolicyRoute(navigationEffect.url))
+
+        is Effect.Navigation.NavigateToHelp ->
+            navController.navigate(HelpPageRoute(navigationEffect.url))
     }
 }
 

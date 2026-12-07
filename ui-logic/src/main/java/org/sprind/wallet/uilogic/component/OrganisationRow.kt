@@ -47,7 +47,6 @@ import eu.europa.ec.uilogic.component.utils.SIZE_MEDIUM_LARGE
 import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
 import eu.europa.ec.uilogic.component.utils.SPACING_SMALL
 import eu.europa.ec.uilogic.component.wrap.WrapIcon
-import org.sprind.wallet.designsystem.typography.CustomTypography
 import org.sprind.wallet.resourceslogic.theme.values.ThemeTextStyles
 
 /**
@@ -85,7 +84,7 @@ object OrganisationRowDefaults {
      */
     val service: OrganisationRowStyle
         @Composable get() = OrganisationRowStyle(
-            nameTextStyle = CustomTypography.titleMedium,
+            nameTextStyle = MaterialTheme.typography.titleMedium,
             iconSize = 15.dp,
             trailingIconSize = 19.dp,
             verticalPadding = 0.dp,

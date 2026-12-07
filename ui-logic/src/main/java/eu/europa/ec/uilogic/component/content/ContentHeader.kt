@@ -12,9 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import eu.europa.ec.resourceslogic.R
-import eu.europa.ec.resourceslogic.theme.values.ThemeColors
 import eu.europa.ec.uilogic.component.AppIconAndTextData
 import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.IconData
@@ -72,6 +72,7 @@ data class ContentHeaderConfig(
 fun ContentHeader(
     modifier: Modifier = Modifier,
     config: ContentHeaderConfig,
+    titleBottomPadding: Dp = SPACING_LARGE.dp,
 ) {
     val commonTextAlign = TextAlign.Left
 
@@ -87,9 +88,9 @@ fun ContentHeader(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = SPACING_SMALL.dp)
-                        .padding(bottom = SPACING_LARGE.dp),
+                        .padding(bottom = titleBottomPadding),
                     text = title,
-                    textConfig = purposeTextConfig ?: TextConfig(
+                    textConfig = titleTextConfig ?: TextConfig(
                         style = MaterialTheme.typography.titleLarge,
                         textAlign = commonTextAlign,
                         maxLines = 5,

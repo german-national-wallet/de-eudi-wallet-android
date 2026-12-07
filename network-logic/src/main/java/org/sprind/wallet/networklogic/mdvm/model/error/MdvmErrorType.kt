@@ -42,6 +42,7 @@ class MdvmErrorType internal constructor(
 
     companion object {
         // Server-side errors
+        val ACCOUNT_NOT_FOUND = MdvmErrorType("ACCOUNT_NOT_FOUND")
         val ACCOUNT_REVOKED = MdvmErrorType("ACCOUNT_REVOKED")
         val ANDROID_ATTESTATION_FAILURE = MdvmErrorType("ANDROID_ATTESTATION_FAILURE")
         val BAD_REQUEST = MdvmErrorType("BAD_REQUEST")
@@ -50,9 +51,9 @@ class MdvmErrorType internal constructor(
         val HSM_UNAVAILABLE = MdvmErrorType(HSM_UNAVAILABLE_ERROR_CODE)
         val INTERNAL_SERVER_ERROR = MdvmErrorType("INTERNAL_SERVER_ERROR")
         val MALFORMED_KEY = MdvmErrorType("MALFORMED_KEY")
+        val OUTDATED_APP_VERSION = MdvmErrorType("OUTDATED_APP_VERSION")
         val SIGNATURE_VERIFICATION_FAILURE = MdvmErrorType("SIGNATURE_VERIFICATION_FAILURE")
         val SKIP_INTEGRITY_CHECKS_NOT_ALLOWED = MdvmErrorType("SKIP_INTEGRITY_CHECKS_NOT_ALLOWED")
-        val UNKNOWN_ACCOUNT_ID = MdvmErrorType("UNKNOWN_ACCOUNT_ID")
         val WRONG_CONTENT_DIGEST = MdvmErrorType("WRONG_CONTENT_DIGEST")
 
         // Client-side errors
@@ -83,11 +84,13 @@ enum class MdvmEndpoint(vararg val errorCodes: MdvmErrorType) {
         MdvmErrorType.HSM_UNAVAILABLE,
         MdvmErrorType.INTERNAL_SERVER_ERROR,
         MdvmErrorType.MALFORMED_KEY,
+        MdvmErrorType.OUTDATED_APP_VERSION,
         MdvmErrorType.SIGNATURE_VERIFICATION_FAILURE,
         MdvmErrorType.SKIP_INTEGRITY_CHECKS_NOT_ALLOWED,
         MdvmErrorType.WRONG_CONTENT_DIGEST,
     ),
     RENEWAL(
+        MdvmErrorType.ACCOUNT_NOT_FOUND,
         MdvmErrorType.ACCOUNT_REVOKED,
         MdvmErrorType.ANDROID_ATTESTATION_FAILURE,
         MdvmErrorType.BAD_REQUEST,
@@ -95,9 +98,9 @@ enum class MdvmEndpoint(vararg val errorCodes: MdvmErrorType) {
         MdvmErrorType.DB_UNAVAILABLE,
         MdvmErrorType.HSM_UNAVAILABLE,
         MdvmErrorType.INTERNAL_SERVER_ERROR,
+        MdvmErrorType.OUTDATED_APP_VERSION,
         MdvmErrorType.SIGNATURE_VERIFICATION_FAILURE,
         MdvmErrorType.SKIP_INTEGRITY_CHECKS_NOT_ALLOWED,
-        MdvmErrorType.UNKNOWN_ACCOUNT_ID,
         MdvmErrorType.WRONG_CONTENT_DIGEST,
     ),
 }

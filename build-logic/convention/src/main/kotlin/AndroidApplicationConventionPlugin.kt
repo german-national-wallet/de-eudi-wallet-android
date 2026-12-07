@@ -23,6 +23,7 @@ import org.gradle.kotlin.dsl.dependencies
 import project.convention.logic.configureGradleManagedDevices
 import project.convention.logic.configureKotlinAndroid
 import project.convention.logic.configurePrintApksTask
+import project.convention.logic.configureReleaseHardening
 import project.convention.logic.libs
 
 class AndroidApplicationConventionPlugin : Plugin<Project> {
@@ -46,6 +47,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
             }
             extensions.configure<ApplicationAndroidComponentsExtension> {
                 configurePrintApksTask(this)
+                configureReleaseHardening(this)
             }
 
             dependencies {

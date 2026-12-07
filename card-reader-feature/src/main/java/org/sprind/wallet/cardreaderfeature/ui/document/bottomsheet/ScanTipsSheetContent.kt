@@ -19,47 +19,36 @@ package org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.CollectionItemInfo
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import eu.europa.ec.resourceslogic.R
-import eu.europa.ec.resourceslogic.theme.values.ThemeColors
 import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.BulletPointText
 import eu.europa.ec.uilogic.component.preview.PreviewTheme
 import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPreviews
-import eu.europa.ec.uilogic.component.utils.HSpacer
 import eu.europa.ec.uilogic.component.utils.SIZE_LARGE
-import eu.europa.ec.uilogic.component.utils.SIZE_MEDIUM_LARGE
 import eu.europa.ec.uilogic.component.utils.SPACING_SMALL
-import eu.europa.ec.uilogic.component.wrap.ButtonConfig
 import eu.europa.ec.uilogic.component.wrap.ButtonType
-import eu.europa.ec.uilogic.component.wrap.TextConfig
-import eu.europa.ec.uilogic.component.wrap.WrapButton
-import eu.europa.ec.uilogic.component.wrap.WrapIcon
-import eu.europa.ec.uilogic.component.wrap.WrapText
-import org.sprind.wallet.resourceslogic.theme.values.ThemeTextStyles
+import org.sprind.wallet.uilogic.component.ExternalLinkButton
 
 /**
- * What to try when the card will not read: the tips the designs list, and the way to reach support.
+ * What to try when the card will not read: the tips the designs list, and the way to the help center.
  *
  * Offered by the card PIN entry and by the NFC prompts, which are the two places a scan can go wrong.
  *
- * @param onCallSupportClick places the call to customer service.
+ * @param onFirstStepsClick opens the first steps guide.
  * @param onCloseClick dismisses the sheet.
  */
 @Composable
 fun ScanTipsSheetContent(
-    onCallSupportClick: () -> Unit,
+    onFirstStepsClick: () -> Unit,
     onCloseClick: () -> Unit,
 ) {
     val tips = listOf(
@@ -75,7 +64,13 @@ fun ScanTipsSheetContent(
             markSize = SIZE_LARGE.dp,
         ),
         onCloseClick = onCloseClick,
-        primaryAction = { CallSupportButton(onClick = onCallSupportClick) },
+        primaryAction = {
+            ExternalLinkButton(
+                type = ButtonType.PRIMARY,
+                textRes = R.string.nfc_scanning_sheet_nfc_sec_button,
+                onClick = onFirstStepsClick,
+            )
+        },
     ) {
         Column(
             modifier = Modifier
@@ -103,42 +98,12 @@ fun ScanTipsSheetContent(
     }
 }
 
-@Composable
-private fun CallSupportButton(onClick: () -> Unit) {
-    WrapButton(
-        modifier = Modifier.fillMaxWidth(),
-        buttonConfig = ButtonConfig(
-            type = ButtonType.PRIMARY,
-            onClick = onClick,
-        ),
-    ) {
-        WrapIcon(
-            iconData = AppIcons.Call,
-            // The label right next to it already says what the action does.
-            modifier = Modifier
-                .size(SIZE_MEDIUM_LARGE.dp)
-                .clearAndSetSemantics { },
-            customTint = ThemeColors.onPrimaryButton,
-        )
-        HSpacer.Small()
-        WrapText(
-            text = stringResource(R.string.nfc_scanning_sheet_nfc_sec_button),
-            textConfig = TextConfig(
-                style = ThemeTextStyles.onPrimaryButton,
-                color = ThemeColors.onPrimaryButton,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-            ),
-        )
-    }
-}
-
 @ThemeModeWithGermanAndEnglishPreviews
 @Composable
 private fun ScanTipsSheetContentPreview() {
     PreviewTheme {
         ScanTipsSheetContent(
-            onCallSupportClick = {},
+            onFirstStepsClick = {},
             onCloseClick = {},
         )
     }

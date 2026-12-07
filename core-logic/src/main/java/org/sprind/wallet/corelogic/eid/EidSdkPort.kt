@@ -45,6 +45,12 @@ interface EidSdkPort {
 
     fun accept()
 
+    /** Asks for the provider's certificate, which the SDK answers with [SdkSignal.Certificate]. */
+    fun requestCertificate()
+
+    /** Restricts the rights read to [rights] on top of the required ones; none leaves the required alone. */
+    fun setAccessRights(rights: List<AccessRight>)
+
     /** Null answers for the simulated card, which takes no PIN. */
     fun setPin(pin: UserPin?)
 
@@ -86,6 +92,8 @@ sealed interface SdkSignal {
     ) : SdkSignal
 
     data object AccessRightsMissing : SdkSignal
+
+    data class Certificate(val certificate: EidCertificate) : SdkSignal
 
     /** A [card] of null on an [attached] reader is a card taken off it. */
     data class Reader(val attached: Boolean, val card: CardInfo?) : SdkSignal

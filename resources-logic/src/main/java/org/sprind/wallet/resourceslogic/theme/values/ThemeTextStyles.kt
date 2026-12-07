@@ -68,6 +68,18 @@ class ThemeTextStyles {
             fontWeight = ThemeFontWeight.W700,
         ).toTextStyle()
 
+        /**
+         * The heading of a group of credential attributes per Figma: "M3/headline/small" in Bold, at the
+         * 18sp the design sets by hand (18sp is not in the typescale). The line is 24sp rather than the
+         * token's 20sp, so a heading that wraps is not cramped.
+         */
+        val sectionHeading get() = ThemeTypography.Companion.typo.headlineSmall.copy(
+            fontFamily = ThemeTypography.labelLargeProminent.fontFamily,
+            fontWeight = ThemeFontWeight.W700,
+            fontSize = 18,
+            lineHeight = 24f,
+        ).toTextStyle()
+
         val bottomNavigationLabelSelected get() = ThemeTextStyle(
             fontFamily = ThemeTypography.labelLargeProminent.fontFamily,
             fontWeight = ThemeFontWeight.W700,

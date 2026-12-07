@@ -26,5 +26,4 @@ data class StringFlagOverride(
     override val l: Boolean,
     override val version: Int,
     override val value: String,
-    override val strategies: List<String>,
 ) : FeatureFlagOverride

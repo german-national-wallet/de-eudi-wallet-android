@@ -23,24 +23,28 @@ enum class NfcAntennaPosition {
 }
 
 /**
- * The third of the device back a reported antenna location falls into.
+ * Maps a reported antenna location to the third of the device back it falls into.
  *
- * Platform antenna coordinates are measured in millimetres from the bottom left of the device in
- * its natural orientation, so a large [locationYMillimeters] is near the top of the back.
+ * Android measures the location from the top left of the device, as seen facing the screen in
+ * portrait, so a small [locationYMillimeters] means the antenna is near the top.
+ *
+ * @param locationYMillimeters the antenna's distance from the top, in millimetres.
+ * @param deviceHeightMillimeters the device's height, in millimetres.
+ * @return the position, or [NfcAntennaPosition.TOP] when the height is unknown.
  */
 fun nfcAntennaPositionOf(
     locationYMillimeters: Int,
     deviceHeightMillimeters: Int,
 ): NfcAntennaPosition {
-    if (deviceHeightMillimeters <= 0) return NfcAntennaPosition.MIDDLE
+    if (deviceHeightMillimeters <= 0) return NfcAntennaPosition.TOP
 
-    val shareFromBottom = locationYMillimeters.toFloat() / deviceHeightMillimeters
+    val shareFromTop = locationYMillimeters.toFloat() / deviceHeightMillimeters
     return when {
-        shareFromBottom >= UPPER_THIRD -> NfcAntennaPosition.TOP
-        shareFromBottom <= LOWER_THIRD -> NfcAntennaPosition.BOTTOM
+        shareFromTop <= TOP_THIRD_END -> NfcAntennaPosition.TOP
+        shareFromTop >= BOTTOM_THIRD_START -> NfcAntennaPosition.BOTTOM
         else -> NfcAntennaPosition.MIDDLE
     }
 }
 
-private const val LOWER_THIRD = 1f / 3
-private const val UPPER_THIRD = 2f / 3
+private const val TOP_THIRD_END = 1f / 3
+private const val BOTTOM_THIRD_START = 2f / 3

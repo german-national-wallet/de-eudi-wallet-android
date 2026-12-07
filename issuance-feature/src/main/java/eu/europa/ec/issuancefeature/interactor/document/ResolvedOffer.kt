@@ -17,6 +17,7 @@
 package eu.europa.ec.issuancefeature.interactor.document
 
 import eu.europa.ec.corelogic.extension.EaaCardData
+import org.sprind.wallet.corelogic.model.ProviderInfo
 import java.net.URI
 
 /**
@@ -34,6 +35,8 @@ data class ResolvedOffer(
     val offerUri: String,
     val issuerName: String,
     val issuerLogo: URI?,
+    /** The issuer from its validated registration certificate, null when it has none. */
+    val provider: ProviderInfo? = null,
     val documents: List<ResolvedOfferDocument>,
     val txCodeLength: Int?,
     /**

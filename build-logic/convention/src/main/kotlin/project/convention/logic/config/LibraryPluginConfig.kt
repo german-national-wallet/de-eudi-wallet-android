@@ -33,6 +33,7 @@ enum class LibraryModule(val path: String) {
     NetworkLogic(":network-logic"),
     ResourcesLogic(":resources-logic"),
     StorageLogic(":storage-logic"),
+    RaspLogic(":rasp-logic"),
     BaselineProfileLogic(":baseline-profile"),
     AutomationFeature(":automation-feature"),
     AutomationLogic(":automation-logic"),

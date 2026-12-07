@@ -4,8 +4,13 @@ import eu.europa.ec.authenticationlogic.controller.appattestation.AppAttestation
 import eu.europa.ec.authenticationlogic.controller.appattestation.WalletRegistrationPartialState
 import eu.europa.ec.authenticationlogic.controller.storage.WalletRegistrationStorageController
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.transform
 import org.sprind.wallet.analyticslogic.controller.Telemetry
+import org.sprind.wallet.authenticationlogic.controller.storage.MdvmRegistrationStorageController
+import org.sprind.wallet.authenticationlogic.model.MdvmRegistration
+import org.sprind.wallet.authenticationlogic.model.MdvmResult
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.commonfeature.interactor.MdvmInteractor
 import org.sprind.wallet.networklogic.common.NetworkFailure
@@ -56,6 +61,7 @@ class WalletRegistrationInteractorImpl(
     private val appAttestationController: AppAttestationController,
     private val walletRegistrationStorageController: WalletRegistrationStorageController,
     private val mdvmInteractor: MdvmInteractor,
+    private val mdvmRegistrationStorageController: MdvmRegistrationStorageController,
     private val walletRevocationStore: WalletRevocationStore,
     private val telemetry: Telemetry,
 ) : WalletRegistrationInteractor {
@@ -80,7 +86,7 @@ class WalletRegistrationInteractorImpl(
             return@flow
         }
 
-        when (val mdvmResult = mdvmInteractor.mdvmRegistration()) {
+        when (val mdvmResult = mdvmRegistrationRecoveringUnknownAccount()) {
             is ApiResult.Failure -> {
                 emit(
                     WalletInitialRegistrationPartialState.Failure(
@@ -100,7 +106,7 @@ class WalletRegistrationInteractorImpl(
             is ApiResult.Success -> Unit
         }
 
-        appAttestationController.registerWallet().collect { registrationResult ->
+        registerWalletRecoveringLostAccount().collect { registrationResult ->
             when (registrationResult) {
                 is WalletRegistrationPartialState.Success -> {
                     emit(WalletInitialRegistrationPartialState.Success)
@@ -120,5 +126,30 @@ class WalletRegistrationInteractorImpl(
                 )
             }
         }
+    }
+
+    // Without a WPB account nothing is bound to the MDVM registration yet, so one the MDVM no longer knows is registered again
+    private suspend fun mdvmRegistrationRecoveringUnknownAccount(): MdvmResult<MdvmRegistration> {
+        val result = mdvmInteractor.mdvmRegistration()
+        if (result is ApiResult.Failure && result.error.type == MdvmErrorType.ACCOUNT_NOT_FOUND) {
+            mdvmRegistrationStorageController.clearMdvmRegistration()
+            return mdvmInteractor.mdvmRegistration()
+        }
+        return result
+    }
+
+    // WPB registers once per MDVM account, so a WPB account whose ID got lost needs a new MDVM registration
+    private fun registerWalletRecoveringLostAccount(): Flow<WalletRegistrationPartialState> =
+        appAttestationController.registerWallet().transform { result ->
+            if (result is WalletRegistrationPartialState.Failure && result.errorCode == KEY_ALREADY_REGISTERED) {
+                mdvmRegistrationStorageController.clearMdvmRegistration()
+                emitAll(appAttestationController.registerWallet())
+            } else {
+                emit(result)
+            }
+        }
+
+    private companion object {
+        const val KEY_ALREADY_REGISTERED = "KEY_ALREADY_REGISTERED"
     }
 }

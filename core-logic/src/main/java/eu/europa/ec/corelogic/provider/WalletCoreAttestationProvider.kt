@@ -19,11 +19,9 @@ package eu.europa.ec.corelogic.provider
 import com.nimbusds.jwt.SignedJWT
 import eu.europa.ec.authenticationlogic.controller.appattestation.AppAttestationController
 import eu.europa.ec.authenticationlogic.controller.appattestation.WalletAttestationGenerationResult
-import eu.europa.ec.corelogic.config.WalletCoreConfig
 import eu.europa.ec.corelogic.securearea.RwscaKeyInfo
 import eu.europa.ec.eudi.openid4vci.Nonce
 import eu.europa.ec.eudi.wallet.provider.WalletAttestationsProvider
-import eu.europa.ec.networklogic.repository.WalletAttestationRepository
 import kotlinx.coroutines.flow.first
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.toEcPublicKey
@@ -35,8 +33,6 @@ import org.sprind.wallet.businesslogic.extensions.runSuspendCatching
 interface WalletCoreAttestationProvider : WalletAttestationsProvider
 
 class WalletCoreAttestationProviderImpl(
-    private val walletCoreConfig: WalletCoreConfig,
-    private val walletAttestationRepository: WalletAttestationRepository,
     private val appAttestationController: AppAttestationController,
     private val ecKeyPairController: EcKeyPairController,
 ) : WalletCoreAttestationProvider {
@@ -142,12 +138,13 @@ class WalletCoreAttestationProviderImpl(
             ).map { walletTrustEvidence }
         }
 
-        return walletAttestationRepository.getKeyAttestation(
-            // EUDI-changed
-            // baseUrl = walletCoreConfig.walletProviderHost,
-            baseUrl = EAA_WALLET_PROVIDER_HOST,
-            keys = keys.map { it.publicKey.toJwk() },
-            nonce = nonce?.value
+        // EUDI-changed: the reference wallet-core fetches key attestations for all other keys from
+        // the wallet provider. Per the architecture concept (31-eaa-issuance: "Initially, the WI
+        // will not support key attestations") EAA keys get none: they live in the local Android
+        // KeyStore that the Wallet Instance Attestation already covers. Fail closed rather than
+        // sending EAA public keys and the issuer nonce to an outside service.
+        return Result.failure(
+            UnsupportedOperationException("Key attestations are only supported for rWSCA keys, got ${keys.size} non-rWSCA keys")
         )
     }
 
@@ -161,9 +158,6 @@ class WalletCoreAttestationProviderImpl(
             }
         }
 }
-
-// EUDI-added
-private const val EAA_WALLET_PROVIDER_HOST = "https://wallet-provider.eudiw.dev";
 
 // The rWSCA WTE (a "key-attestation+jwt") encodes the Issuer-provided create-key
 // c_nonce under the "nonce" claim. This couples the app to that WTE JWT shape: if the

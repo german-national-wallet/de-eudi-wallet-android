@@ -24,29 +24,27 @@ import eu.europa.ec.businesslogic.controller.log.LogController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import org.sprind.wallet.businesslogic.controller.storage.PlainPrefsController
-import org.sprind.wallet.networklogic.common.model.ApiResult
 import org.sprind.wallet.pushnotificationsfeature.dispatcher.FcmMessageDispatcher
-import org.sprind.wallet.pushnotificationsfeature.interactor.PushNotificationsInteractor
+import org.sprind.wallet.pushnotificationsfeature.service.FcmRegistrationSync.Companion.EXPIRED_REGISTRATION
+import org.sprind.wallet.pushnotificationsfeature.service.FcmRegistrationSync.Companion.FCM_REGISTERED_AT_KEY
 
 /**
- * FCM service that handles token refresh, push notification registration with the push
- * notifications backend, and incoming FCM data messages. Message dispatch (the single
- * `RENEW_MDVM_TOKEN` action that drives the authenticated-pull-then-self-lock revocation
+ * FCM service that handles token refresh and incoming FCM data messages. Message dispatch (the
+ * single `RENEW_MDVM_TOKEN` action that drives the authenticated-pull-then-self-lock revocation
  * flow) is delegated to [FcmMessageDispatcher].
  *
- * The service runs with no user present, so it only touches [PlainPrefsController], see
- * [eu.europa.ec.businesslogic.controller.storage.EncryptedPrefsController]. The token itself is
- * not stored; when the registration attempt here fails, [FcmRegistrationRecovery] completes it on
- * the next resume.
+ * The service does not talk to the push notifications backend: a new token only marks a stored
+ * registration as expired, and [FcmRegistrationSync] updates or deletes the PNS account at the
+ * next start-up. The
+ * service runs with no user present, so it only touches [PlainPrefsController], see
+ * [eu.europa.ec.businesslogic.controller.storage.EncryptedPrefsController].
  */
 class WalletFirebaseMessagingService : FirebaseMessagingService() {
 
     private val plainPrefsController: PlainPrefsController by inject()
     private val logController: LogController by inject()
-    private val pushNotificationsInteractor: PushNotificationsInteractor by inject()
     private val fcmMessageDispatcher: FcmMessageDispatcher by inject()
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -68,16 +66,13 @@ class WalletFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         logController.d(TAG) { "FCM registration token refreshed" }
-        // Cleared, and on disk, before the attempt: if the process dies or the attempt fails,
-        // the next resume fetches the current token and registers it.
-        plainPrefsController.setBoolSync(FCM_TOKEN_REGISTERED_KEY, false)
-        serviceScope.launch {
-            try {
-                attemptRegistration(token)
-            } catch (e: Exception) {
-                logController.e(TAG, e)
-            }
-        }
+        // Marked expired rather than cleared: the stored time also means "the PNS holds an
+        // account", which a run without consent still has to delete (and may be retrying after
+        // a failed deletion). With consent, the next run updates the account with this token.
+        // Nothing stored means nothing registered, so there is nothing to mark.
+        if (plainPrefsController.getLong(FCM_REGISTERED_AT_KEY) == null) return
+        // On disk before returning, so the process may die right afterwards.
+        plainPrefsController.setLongSync(FCM_REGISTERED_AT_KEY, EXPIRED_REGISTRATION)
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -89,27 +84,8 @@ class WalletFirebaseMessagingService : FirebaseMessagingService() {
         )
     }
 
-    private suspend fun attemptRegistration(token: String) {
-        when (val result = pushNotificationsInteractor.registerFcmToken(token)) {
-            is ApiResult.Success -> {
-                plainPrefsController.setBool(FCM_TOKEN_REGISTERED_KEY, true)
-                logController.d(TAG) { "FCM token successfully registered with backend" }
-            }
-
-            is ApiResult.Failure -> {
-                logController.e(TAG) { "FCM token registration failed: ${result.error.errorCode}" }
-            }
-        }
-    }
-
     companion object {
         private const val TAG = "WalletFCM"
-
-        /**
-         * [PlainPrefsController] key tracking whether the current FCM token has been registered
-         * with the backend. Unset counts as not registered.
-         */
-        const val FCM_TOKEN_REGISTERED_KEY = "FCM_TOKEN_REGISTERED"
 
         const val KEY_ACTION = "action"
     }

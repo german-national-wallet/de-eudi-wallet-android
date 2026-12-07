@@ -87,7 +87,6 @@ class MdvmInteractorImpl(
     }
 
     companion object {
-        // TODO(WD-2488) turn this into a Feature Flag
-        val DEFAULT_MIN_REMAINING_VALIDITY_TO_REUSE_REGISTRATION: Duration = 10.minutes
+        val DEFAULT_MIN_REMAINING_VALIDITY_TO_REUSE_REGISTRATION: Duration = 2.5.minutes
     }
 }

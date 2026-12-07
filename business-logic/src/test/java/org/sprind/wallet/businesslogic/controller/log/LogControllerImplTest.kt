@@ -16,6 +16,7 @@
 
 package org.sprind.wallet.businesslogic.controller.log
 
+import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import eu.europa.ec.businesslogic.config.LogConfigImpl
 import eu.europa.ec.businesslogic.controller.log.LogControllerImpl
@@ -28,6 +29,7 @@ import org.mockito.MockitoAnnotations
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import timber.log.Timber
+import kotlin.time.Clock
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -50,12 +52,21 @@ class LogControllerImplTest {
         closeable.close()
     }
 
-    private fun buildSubject(isLogcatEnabled: Boolean, isLogWriterEnabled: Boolean) {
-        LogControllerImpl(
-            context = ApplicationProvider.getApplicationContext(),
-            logConfig = LogConfigImpl(isLogcatEnabled = isLogcatEnabled, isLogWriterEnabled),
-        )
-    }
+    private val recentLogsBuffer = RecentLogsBuffer(Clock.System)
+
+    private fun buildSubject(
+        isLogcatEnabled: Boolean,
+        isLogWriterEnabled: Boolean,
+        isRecentLogsBufferEnabled: Boolean = false,
+    ) = LogControllerImpl(
+        context = ApplicationProvider.getApplicationContext(),
+        logConfig = LogConfigImpl(
+            isLogcatEnabled = isLogcatEnabled,
+            isLogWriterEnabled = isLogWriterEnabled,
+            isRecentLogsBufferEnabled = isRecentLogsBufferEnabled,
+        ),
+        recentLogsBuffer = recentLogsBuffer,
+    )
 
     // FileLoggerTree extends Timber.DebugTree, so the logcat tree has to be matched on its
     // exact class - an `is DebugTree` check would also match the tree writing to file.
@@ -100,5 +111,43 @@ class LogControllerImplTest {
         assertEquals(2, Timber.forest().size)
         assertEquals(1, plantedLogcatTrees().size)
         assertEquals(1, plantedFileTrees().size)
+    }
+
+    @Test
+    fun `when only the recent logs buffer is enabled, then every priority reaches the buffer only`() {
+        val subject = buildSubject(
+            isLogcatEnabled = false,
+            isLogWriterEnabled = false,
+            isRecentLogsBufferEnabled = true,
+        )
+
+        subject.d("Tag") { "debug" }
+        subject.i("Tag") { "info" }
+        subject.w("Tag") { "warn" }
+        subject.e("Tag") { "error" }
+
+        assertEquals(listOf(RecentLogsTree::class), Timber.forest().map { it::class })
+        val entries = recentLogsBuffer.snapshot()
+        assertEquals(listOf("debug", "info", "warn", "error"), entries.map { it.message })
+        assertEquals(
+            listOf(Log.DEBUG, Log.INFO, Log.WARN, Log.ERROR),
+            entries.map { it.priority },
+        )
+        assertTrue(entries.all { it.tag == "Tag" })
+    }
+
+    @Test
+    fun `records logged while excluded stay out of the buffer`() {
+        val subject = buildSubject(
+            isLogcatEnabled = false,
+            isLogWriterEnabled = false,
+            isRecentLogsBufferEnabled = true,
+        )
+
+        subject.d("Tag") { "app" }
+        RecentLogsTree.excluding { subject.d("Core") { "wallet-core" } }
+        subject.d("Tag") { "app again" }
+
+        assertEquals(listOf("app", "app again"), recentLogsBuffer.snapshot().map { it.message })
     }
 }

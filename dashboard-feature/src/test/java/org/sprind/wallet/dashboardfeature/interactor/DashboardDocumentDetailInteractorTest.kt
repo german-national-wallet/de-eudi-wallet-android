@@ -52,6 +52,10 @@ import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.whenever
 import org.sprind.wallet.commonfeature.interactor.RwscaInteractor
+import org.sprind.wallet.corelogic.model.ProviderInfo
+import kotlinx.coroutines.CancellationException
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import java.time.Instant
 import java.util.Locale
 
@@ -119,6 +123,35 @@ class DashboardDocumentDetailInteractorTest {
                     result,
                 )
             }
+        }
+    }
+
+    @Test
+    fun `Given a validated issuer registration, When resolveProvider, Then the provider is returned`() {
+        coroutineRule.runTest {
+            whenever(walletCoreDocumentsController.resolveIssuerProvider(mockedMdlId)).thenReturn(provider)
+
+            assertEquals(provider, interactor.resolveProvider(mockedMdlId))
+        }
+    }
+
+    @Test
+    fun `Given the registration cannot be resolved, When resolveProvider, Then it returns null`() {
+        coroutineRule.runTest {
+            whenever(walletCoreDocumentsController.resolveIssuerProvider(mockedMdlId))
+                .thenThrow(IllegalStateException("offline"))
+
+            assertNull(interactor.resolveProvider(mockedMdlId))
+        }
+    }
+
+    @Test
+    fun `Given the caller is cancelled, When resolveProvider, Then the cancellation propagates`() {
+        coroutineRule.runTest {
+            whenever(walletCoreDocumentsController.resolveIssuerProvider(mockedMdlId))
+                .thenThrow(CancellationException("left the screen"))
+
+            assertFailsWith<CancellationException> { interactor.resolveProvider(mockedMdlId) }
         }
     }
 
@@ -296,10 +329,19 @@ class DashboardDocumentDetailInteractorTest {
         return byteArrayOf(-64, textStringHeader) + value.map { it.code.toByte() }.toByteArray()
     }
 
+    private val provider = ProviderInfo(
+        name = "Kraftfahrt-Bundesamt",
+        legalName = null,
+        identifier = null,
+        country = "DE",
+        privacyPolicyUri = null,
+        supportUri = null,
+    )
+
     private fun expectedMdlEaaCardData(): EaaCardData = EaaCardData(
         id = mockedMdlId,
         description = mockedMdlDocType,
-        name = mockedMdlDocType,
+        name = "",
         backgroundColor = null,
         backgroundImageUri = null,
         logoUri = null,

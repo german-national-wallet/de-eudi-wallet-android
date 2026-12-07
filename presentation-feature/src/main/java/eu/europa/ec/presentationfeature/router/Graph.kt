@@ -22,17 +22,14 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
 import androidx.navigation.navArgument
-import androidx.navigation.navDeepLink
 import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.commonfeature.config.RequestUriConfig
-import eu.europa.ec.presentationfeature.BuildConfig
 import eu.europa.ec.presentationfeature.interactor.RequestRejectionReason
 import eu.europa.ec.presentationfeature.ui.loading.PresentationLoadingScreen
 import org.sprind.wallet.presentationfeature.error.BlockingErrorReason
 import org.sprind.wallet.presentationfeature.error.PresentationErrorScreen
 import org.sprind.wallet.presentationfeature.rejected.PresentationRequestRejectedScreen
 import eu.europa.ec.presentationfeature.ui.request.PresentationRequestScreen
-import eu.europa.ec.presentationfeature.ui.success.PresentationSuccessScreen
 import eu.europa.ec.uilogic.navigation.ModuleRoute
 import eu.europa.ec.uilogic.navigation.PresentationScreens
 import org.koin.androidx.compose.koinViewModel
@@ -57,12 +54,6 @@ fun NavGraphBuilder.presentationGraph(navController: NavController) {
 
         composable(
             route = PresentationScreens.PresentationRequest.screenRoute,
-            deepLinks = listOf(
-                navDeepLink {
-                    uriPattern =
-                        BuildConfig.DEEPLINK + PresentationScreens.PresentationRequest.screenRoute
-                }
-            ),
             arguments = listOf(
                 navArgument(RequestUriConfig.serializedKeyName) {
                     type = NavType.StringType
@@ -139,21 +130,6 @@ fun NavGraphBuilder.presentationGraph(navController: NavController) {
                         parametersOf(reason, entry.arguments?.getString(paramKey.TRACE_ID).orEmpty())
                     }
                 ),
-            )
-        }
-
-        composable(
-            route = PresentationScreens.PresentationSuccess.screenRoute,
-            deepLinks = listOf(
-                navDeepLink {
-                    uriPattern =
-                        BuildConfig.DEEPLINK + PresentationScreens.PresentationSuccess.screenRoute
-                }
-            ),
-        ) {
-            PresentationSuccessScreen(
-                navController,
-                koinViewModel()
             )
         }
     }

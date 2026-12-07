@@ -23,40 +23,40 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import eu.europa.ec.uilogic.navigation.ModuleRoute
+import eu.europa.ec.corelogic.extension.EaaCardData
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.resourceslogic.theme.values.ThemeColors
 import eu.europa.ec.resourceslogic.theme.values.parseCssColor
 import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.IconData
-import eu.europa.ec.uilogic.component.content.ContentPidTopBarConfig
-import eu.europa.ec.uilogic.component.content.ContentScreenWithPidTopBar
+import eu.europa.ec.uilogic.component.content.ContentCredentialTopBarBrand
+import eu.europa.ec.uilogic.component.content.ContentCredentialTopBarConfig
+import eu.europa.ec.uilogic.component.content.ContentScreenWithCredentialTopBar
 import eu.europa.ec.uilogic.component.preview.PreviewTheme
 import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPreviews
 import eu.europa.ec.uilogic.component.utils.OneTimeLaunchedEffect
+import eu.europa.ec.uilogic.component.utils.SIZE_MEDIUM_LARGE
 import eu.europa.ec.uilogic.component.utils.SPACING_EXTRA_MEDIUM
 import eu.europa.ec.uilogic.component.utils.SPACING_LARGE
 import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
+import eu.europa.ec.uilogic.component.utils.SPACING_SMALL
 import eu.europa.ec.uilogic.component.wrap.ButtonConfig
 import eu.europa.ec.uilogic.component.wrap.ButtonType
 import eu.europa.ec.uilogic.component.wrap.StickyBottomConfig
@@ -65,10 +65,13 @@ import eu.europa.ec.uilogic.component.wrap.TextConfig
 import eu.europa.ec.uilogic.component.wrap.WrapIcon
 import eu.europa.ec.uilogic.component.wrap.WrapStickyBottomContent
 import eu.europa.ec.uilogic.component.wrap.WrapText
+import eu.europa.ec.uilogic.navigation.ModuleRoute
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.onEach
 import org.sprind.wallet.resourceslogic.theme.values.ThemeTextStyles
-import org.sprind.wallet.uilogic.component.EaaDocumentCard
+import org.sprind.wallet.uilogic.component.dialog.ConfirmationDialog
+import org.sprind.wallet.uilogic.component.dialog.ConfirmationDialogConfig
+import java.time.Instant
 
 
 @Composable
@@ -101,31 +104,15 @@ private fun MainScreen(
     state: State,
     onEventSend: (Event) -> Unit,
 ) {
-    ContentScreenWithPidTopBar(
+    val detailTexts = detailScreenTexts(state.isPid)
+
+    ContentScreenWithCredentialTopBar(
         isLoading = state.isLoading,
         contentErrorConfig = state.error,
-        contentPidTopBarConfig = if (state.isPid) {
-            ContentPidTopBarConfig(
-                title = state.documentType,
-                onBackIconPress = { onEventSend(Event.OnBackPressed) },
-            )
-        } else {
-            ContentPidTopBarConfig(
-                title = state.documentType,
-                onBackIconPress = { onEventSend(Event.OnBackPressed) },
-                // Transparent until the issuer says otherwise, so nothing is drawn in a color of its own
-                // before the document has loaded.
-                backgroundColor = parseCssColor(
-                    state.topBarBackgroundColor,
-                    Color.Transparent
-                ),
-                backgroundImageUri = state.topBarBackgroundImageUri,
-                textColor = parseCssColor(
-                    state.topBarTextColor,
-                    MaterialTheme.colorScheme.onSurface
-                )
-            )
-        },
+        contentCredentialTopBarConfig = topBarConfig(
+            state = state,
+            onBackIconPress = { onEventSend(Event.OnBackPressed) },
+        ),
         onBack = { onEventSend(Event.OnBackPressed) },
         stickyBottom = { paddingValues ->
             WrapStickyBottomContent(
@@ -141,189 +128,213 @@ private fun MainScreen(
                     type = StickyBottomType.OneButton(
                         config = ButtonConfig(
                             enabled = true,
-                            type = ButtonType.SECONDARY,
+                            type = ButtonType.TEXT,
                             contentPadding = PaddingValues(
                                 vertical = SPACING_EXTRA_MEDIUM.dp,
                                 horizontal = SPACING_LARGE.dp
                             ),
-                            onClick = { onEventSend(Event.DeleteDocument) }
+                            onClick = { onEventSend(Event.DeleteClicked) }
                         )
                     )
                 )
             ) {
-                WrapText(
-                    text = stringResource(R.string.pid_inspection_pid_details_sec_button),
-                    textConfig = TextConfig(
-                        style = ThemeTextStyles.onSecondaryButton,
-                        color = ThemeColors.onSecondaryButton,
-                        textAlign = TextAlign.Center
-                    ),
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(SPACING_SMALL.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WrapIcon(
+                        iconData = AppIcons.Delete,
+                        customTint = ThemeColors.error,
+                        modifier = Modifier.size(SIZE_MEDIUM_LARGE.dp)
+                    )
+                    WrapText(
+                        text = stringResource(detailTexts.delete),
+                        textConfig = TextConfig(
+                            style = ThemeTextStyles.onSecondaryButton,
+                            color = ThemeColors.error,
+                            textAlign = TextAlign.Center
+                        ),
+                    )
+                }
             }
         }
-    ) { paddingValues ->
+    ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(top = paddingValues.calculateTopPadding())
-                .verticalScroll(rememberScrollState()),
+            modifier = Modifier.padding(horizontal = SPACING_MEDIUM.dp, vertical = SPACING_EXTRA_MEDIUM.dp),
+            verticalArrangement = Arrangement.spacedBy(DETAIL_SECTIONS_SPACING.dp),
         ) {
-            state.eaaCardData?.let { cardData ->
-                EaaDocumentCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(SPACING_MEDIUM.dp),
-                    data = cardData,
-                )
-            }
             DetailTopItems(
-                modifier = Modifier.padding(SPACING_MEDIUM.dp),
                 docId = state.docId,
+                texts = detailTexts,
                 onEventSend = onEventSend,
             )
-            Spacer(Modifier.weight(1f))
             DetailBottomItems(
-                modifier = Modifier.padding(horizontal = SPACING_MEDIUM.dp),
                 validTill = state.validTill,
                 createdOn = state.createdOn,
+                texts = detailTexts,
             )
         }
     }
+
+    if (state.showDeleteDialog) {
+        val texts = deleteDialogTexts(state.isPid)
+        ConfirmationDialog(
+            config = ConfirmationDialogConfig(
+                title = stringResource(texts.title),
+                body = stringResource(texts.body),
+                confirmText = stringResource(texts.confirm),
+                dismissText = stringResource(texts.dismiss),
+                onConfirm = { onEventSend(Event.DeleteDocument) },
+                onDismiss = { onEventSend(Event.DeleteDismissed) },
+                icon = AppIcons.Warning,
+                iconTint = ThemeColors.error,
+            )
+        )
+    }
+}
+
+/** The PID shows the federal eagle on the pattern; an EAA shows its issuer's picture, name and logo. */
+@Composable
+private fun topBarConfig(
+    state: State,
+    onBackIconPress: () -> Unit,
+): ContentCredentialTopBarConfig {
+    if (state.isPid) {
+        return ContentCredentialTopBarConfig(
+            title = state.documentType,
+            subtitle = stringResource(R.string.eaa_presentation_data_consent_credential_subline),
+            onBackIconPress = onBackIconPress,
+        )
+    }
+
+    val eaa = state.eaaCardData
+    return ContentCredentialTopBarConfig(
+        title = eaa?.description ?: state.documentType,
+        subtitle = eaa?.name,
+        onBackIconPress = onBackIconPress,
+        brand = ContentCredentialTopBarBrand.Issuer(
+            logoUri = eaa?.logoUri?.toString(),
+            issuerColor = parseCssColor(eaa?.backgroundColor, ThemeColors.defaultEaa),
+        ),
+        backgroundImageUri = eaa?.backgroundImageUri?.toString(),
+    )
 }
 
 @Composable
 private fun DetailTopItems(
-    modifier: Modifier,
     docId: String,
+    texts: DetailScreenTexts,
     onEventSend: (Event) -> Unit,
 ) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp)
-    ) {
-        DetailItem(
-            modifier = Modifier
-                .fillMaxWidth(),
+    Column {
+        DetailListItem(
             icon = AppIcons.UserBw,
-            value = stringResource(R.string.pid_inspection_pid_details_list_1),
+            text = stringResource(texts.personalData),
             onClick = { onEventSend(Event.GoToDocumentDetails(docId)) }
         )
-        /**
-         * // TODO uncomment once we have the new designs WD-4527
-        DetailItem(
-            modifier = Modifier
-                .fillMaxWidth(),
-            icon = AppIcons.Apartment,
-            value = stringResource(R.string.pid_inspection_pid_details_list_2),
-            onClick = { onEventSend(Event.GoToIssuerDetails) }
+        DetailListItem(
+            icon = AppIcons.Building,
+            text = stringResource(texts.issuer),
+            onClick = { onEventSend(Event.GoToIssuerDetails) },
         )
-        DetailItem(
-            modifier = Modifier
-                .fillMaxWidth(),
+        // Activities are not part of the go-live scope (WD-4527). The row is still laid out,
+        // invisible and inert, so the dates keep the design's position at every font scale.
+        // Set SHOW_ACTIVITIES to bring it back.
+        DetailListItem(
             icon = AppIcons.History,
-            value = stringResource(R.string.pid_inspection_pid_details_list_3),
-            onClick = { onEventSend(Event.GoToActivities) }
-        )*/
+            text = stringResource(texts.activities),
+            onClick = { onEventSend(Event.GoToActivities) },
+            visible = SHOW_ACTIVITIES,
+        )
     }
 }
 
 @Composable
 private fun DetailBottomItems(
-    modifier: Modifier,
     createdOn: String,
     validTill: String,
+    texts: DetailScreenTexts,
 ) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp)
-    ) {
+    Column {
         DetailDateItem(
-            modifier = Modifier
-                .fillMaxWidth(),
-            icon = AppIcons.Event,
-            label = stringResource(R.string.pid_inspection_pid_details_label_1),
+            label = stringResource(texts.createdOn),
             value = createdOn
         )
         DetailDateItem(
-            modifier = Modifier
-                .fillMaxWidth(),
-            icon = AppIcons.Card,
-            label = stringResource(R.string.pid_inspection_pid_details_label_2),
+            label = stringResource(texts.validUntil),
             value = validTill
         )
     }
 }
 
+/**
+ * A row of the detail list: a leading [icon], the [text] and an arrow, the whole row tappable. A row
+ * that is not [visible] still takes up its space but is drawn as nothing, cannot be tapped and is not
+ * announced.
+ */
 @Composable
-private fun DetailItem(
-    modifier: Modifier = Modifier,
+private fun DetailListItem(
     icon: IconData,
-    value: String,
+    text: String,
     onClick: () -> Unit,
+    visible: Boolean = true,
 ) {
     Row(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (visible) Modifier else Modifier.alpha(0f).clearAndSetSemantics { })
+            .clickable(enabled = visible, onClick = onClick)
+            .padding(vertical = SPACING_EXTRA_MEDIUM.dp),
         horizontalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-
         WrapIcon(
-            modifier = Modifier.weight(0.10f),
             iconData = icon,
-            customTint = MaterialTheme.colorScheme.onSurfaceVariant
+            customTint = MaterialTheme.colorScheme.onBackground
         )
         WrapText(
-            modifier = Modifier.weight(0.80f),
-            text = value,
+            modifier = Modifier.weight(1f),
+            text = text,
             textConfig = TextConfig(
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onBackground
             )
         )
         WrapIcon(
-            modifier = Modifier.weight(0.10f),
-            iconData = AppIcons.PlayArrow,
-            customTint = MaterialTheme.colorScheme.onSurface
+            iconData = AppIcons.ArrowRight,
+            customTint = MaterialTheme.colorScheme.onBackground
         )
     }
 }
 
 @Composable
 private fun DetailDateItem(
-    modifier: Modifier = Modifier,
-    icon: IconData,
     label: String,
     value: String,
 ) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        WrapIcon(
-            modifier = Modifier.weight(0.10f),
-            iconData = icon,
+    if (value.isBlank()) return
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = SPACING_SMALL.dp)) {
+        WrapText(
+            text = label,
+            textConfig = TextConfig(
+                style = MaterialTheme.typography.labelLarge,
+                color = ThemeColors.onBackgroundVariant
+            )
         )
-        Column(modifier = Modifier.weight(0.90f)) {
-            WrapText(
-                text = label,
-                textConfig = TextConfig(
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        WrapText(
+            text = value,
+            textConfig = TextConfig(
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onBackground
             )
-            WrapText(
-                modifier = Modifier.padding(top = 1.dp),
-                text = value,
-                textConfig = TextConfig(
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        }
+        )
     }
 }
+
+private const val DETAIL_SECTIONS_SPACING = 52
+
+/** Activities are not part of the go-live scope (WD-4527). */
+private const val SHOW_ACTIVITIES = false
 
 private fun handleNavigationEffect(
     navigationEffect: Effect.Navigation,
@@ -340,6 +351,7 @@ private fun handleNavigationEffect(
 
         Effect.Navigation.Restart -> restartApp(navController)
         is Effect.Navigation.OpenActivities -> navController.navigate(navigationEffect.route)
+        is Effect.Navigation.OpenIssuerDetails -> navController.navigate(navigationEffect.issuerInfo)
     }
 }
 
@@ -364,10 +376,51 @@ private fun DocumentDetailScreenPreview() {
     PreviewTheme {
         MainScreen(
             state = State(
+                isPid = true,
                 documentType = stringResource(R.string.pid_inspection_pid_details_title),
-                validTill = "12.03.2026",
+                validTill = "12.03.2028",
                 createdOn = "12.03.2026",
                 physicalDocumentName = stringResource(R.string.pid_inspection_pid_details_title)
+            ),
+        ) {}
+    }
+}
+
+@Composable
+@ThemeModeWithGermanAndEnglishPreviews
+private fun EaaDocumentDetailScreenPreview() {
+    PreviewTheme {
+        MainScreen(
+            state = State(
+                documentType = "Mitgliedskarte",
+                validTill = "12.03.2028",
+                createdOn = "12.03.2026",
+                physicalDocumentName = "Mitgliedskarte",
+                eaaCardData = EaaCardData(
+                    id = "preview-eaa",
+                    description = "Mitgliedskarte",
+                    name = "VERS",
+                    backgroundColor = "#FFCD00",
+                    backgroundImageUri = null,
+                    logoUri = null,
+                    validityDate = Instant.parse("2028-03-12T00:00:00Z"),
+                ),
+            ),
+        ) {}
+    }
+}
+
+@Composable
+@ThemeModeWithGermanAndEnglishPreviews
+private fun DeleteDialogPreview() {
+    PreviewTheme {
+        MainScreen(
+            state = State(
+                isPid = true,
+                showDeleteDialog = true,
+                documentType = stringResource(R.string.pid_inspection_pid_details_title),
+                validTill = "12.03.2028",
+                createdOn = "12.03.2026",
             ),
         ) {}
     }

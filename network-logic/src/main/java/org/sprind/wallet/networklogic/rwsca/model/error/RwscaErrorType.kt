@@ -46,6 +46,7 @@ class RwscaErrorType internal constructor(
         // Server-side errors
         val ACCOUNT_LOCKED = RwscaErrorType("ACCOUNT_LOCKED")
         val ACCOUNT_NOT_FOUND = RwscaErrorType("ACCOUNT_NOT_FOUND")
+        val ACCOUNT_REVOKED = RwscaErrorType("ACCOUNT_REVOKED")
         val BAD_REQUEST = RwscaErrorType("BAD_REQUEST")
         val CHALLENGE_VERIFICATION_FAILURE = RwscaErrorType("CHALLENGE_VERIFICATION_FAILURE")
         val DB_UNAVAILABLE = RwscaErrorType("DB_UNAVAILABLE")
@@ -85,6 +86,7 @@ enum class RwscaEndpoint(vararg val errorCodes: RwscaErrorType) {
     CREATE_KEYS(
         RwscaErrorType.ACCOUNT_LOCKED,
         RwscaErrorType.ACCOUNT_NOT_FOUND,
+        RwscaErrorType.ACCOUNT_REVOKED,
         RwscaErrorType.BAD_REQUEST,
         RwscaErrorType.CHALLENGE_VERIFICATION_FAILURE,
         RwscaErrorType.DB_UNAVAILABLE,
@@ -95,6 +97,7 @@ enum class RwscaEndpoint(vararg val errorCodes: RwscaErrorType) {
     ),
     DELETE_ACCOUNT(
         RwscaErrorType.ACCOUNT_NOT_FOUND,
+        RwscaErrorType.ACCOUNT_REVOKED,
         RwscaErrorType.BAD_REQUEST,
         RwscaErrorType.CHALLENGE_VERIFICATION_FAILURE,
         RwscaErrorType.DB_UNAVAILABLE,
@@ -106,6 +109,7 @@ enum class RwscaEndpoint(vararg val errorCodes: RwscaErrorType) {
     INITIALIZE_PIN_AND_START_PIN_SESSION(
         RwscaErrorType.ACCOUNT_LOCKED,
         RwscaErrorType.ACCOUNT_NOT_FOUND,
+        RwscaErrorType.ACCOUNT_REVOKED,
         RwscaErrorType.BAD_REQUEST,
         RwscaErrorType.CHALLENGE_VERIFICATION_FAILURE,
         RwscaErrorType.DB_UNAVAILABLE,
@@ -126,6 +130,7 @@ enum class RwscaEndpoint(vararg val errorCodes: RwscaErrorType) {
     SIGN_DATA(
         RwscaErrorType.ACCOUNT_LOCKED,
         RwscaErrorType.ACCOUNT_NOT_FOUND,
+        RwscaErrorType.ACCOUNT_REVOKED,
         RwscaErrorType.BAD_REQUEST,
         RwscaErrorType.CHALLENGE_VERIFICATION_FAILURE,
         RwscaErrorType.DB_UNAVAILABLE,
@@ -140,6 +145,7 @@ enum class RwscaEndpoint(vararg val errorCodes: RwscaErrorType) {
     START_PIN_SESSION(
         RwscaErrorType.ACCOUNT_LOCKED,
         RwscaErrorType.ACCOUNT_NOT_FOUND,
+        RwscaErrorType.ACCOUNT_REVOKED,
         RwscaErrorType.BAD_REQUEST,
         RwscaErrorType.CHALLENGE_VERIFICATION_FAILURE,
         RwscaErrorType.DB_UNAVAILABLE,

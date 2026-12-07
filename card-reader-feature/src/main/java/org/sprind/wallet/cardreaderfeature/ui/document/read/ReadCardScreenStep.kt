@@ -37,6 +37,7 @@ sealed class ReadCardScreenStep {
     data object OnboardingCard : ReadCardScreenStep()
     data object OnboardingPin : ReadCardScreenStep()
     data object ProgressSteps : ReadCardScreenStep()
+    data object NoCardInfo : ReadCardScreenStep()
     data object NoPinLetterInfo : ReadCardScreenStep()
     data object TransportPinLetter : ReadCardScreenStep()
 

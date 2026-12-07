@@ -56,6 +56,7 @@ import kotlin.math.roundToInt
 fun WalletPinSetInfoView(
     modifier: Modifier = Modifier,
     onCloseClick: () -> Unit,
+    onHelpClick: () -> Unit,
     onContinueClick: () -> Unit,
 ) {
     ContentScreen(
@@ -64,6 +65,7 @@ fun WalletPinSetInfoView(
             WalletCodeJourneyHeader(
                 step = WalletPinStep.Info,
                 onCloseClick = onCloseClick,
+                onHelpClick = onHelpClick,
             )
         },
         stickyBottom = { padding ->
@@ -153,6 +155,7 @@ private fun WalletPinSetInfoPreview() {
     PreviewTheme {
         WalletPinSetInfoView(
             onCloseClick = {},
+            onHelpClick = {},
             onContinueClick = {}
         )
     }

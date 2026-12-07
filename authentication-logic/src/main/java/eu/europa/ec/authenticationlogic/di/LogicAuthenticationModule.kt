@@ -54,6 +54,7 @@ import eu.europa.ec.authenticationlogic.storage.PrefsBiometryStorageProvider
 import eu.europa.ec.authenticationlogic.storage.PrefsHardwareKeyStorageProvider
 import eu.europa.ec.authenticationlogic.storage.PrefsWalletPinUnBlockTimeStorageProvider
 import eu.europa.ec.authenticationlogic.storage.PrefsWalletRegistrationStorageProvider
+import eu.europa.ec.businesslogic.BuildConfig
 import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.businesslogic.controller.crypto.CryptoController
 import eu.europa.ec.businesslogic.controller.log.LogController
@@ -68,6 +69,7 @@ import org.sprind.wallet.authenticationlogic.controller.mdvm.MdvmKeyManager
 import org.sprind.wallet.authenticationlogic.controller.mdvm.MdvmController
 import org.sprind.wallet.authenticationlogic.controller.mdvm.MdvmControllerImpl
 import org.sprind.wallet.authenticationlogic.controller.rwsca.LoggingRwscaController
+import org.sprind.wallet.authenticationlogic.controller.rwsca.RevocationConfirmingRwscaController
 import org.sprind.wallet.authenticationlogic.controller.rwsca.RwscaController
 import org.sprind.wallet.authenticationlogic.controller.rwsca.RwscaControllerImpl
 import org.sprind.wallet.authenticationlogic.controller.storage.MdvmRegistrationStorageController
@@ -81,6 +83,7 @@ import org.sprind.wallet.authenticationlogic.jwt.JwtSignerImpl
 import org.sprind.wallet.authenticationlogic.provider.JsonStorageProvider
 import org.sprind.wallet.authenticationlogic.provider.MdvmAuthContextProvider
 import org.sprind.wallet.authenticationlogic.provider.RwscaStorageController
+import org.sprind.wallet.authenticationlogic.provider.WalletRevocationConfirmer
 import org.sprind.wallet.authenticationlogic.storage.PrefsJsonStorageProvider
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.authenticationlogic.storage.PrefsMdvmRegistrationStorageProvider
@@ -90,6 +93,8 @@ import org.sprind.wallet.businesslogic.util.RandomUUIDGenerator
 import org.sprind.wallet.networklogic.mdvm.api.MdvmApiClient
 import org.sprind.wallet.networklogic.rwsca.api.RwscaApiClient
 import org.sprind.wallet.networklogic.walletbackend.api.WalletApiClient
+import org.sprind.wallet.rasplogic.RaspManager
+import org.sprind.wallet.rasplogic.RaspManagerImpl
 import java.time.Clock
 
 @Module
@@ -204,6 +209,7 @@ fun provideAppAttestationController(
     walletRegistrationStorageController: WalletRegistrationStorageController,
     mdvmAuthContextProvider: MdvmAuthContextProvider,
     walletAttestationController: WalletAttestationController,
+    walletRevocationConfirmer: WalletRevocationConfirmer,
     logController: LogController,
     telemetry: Telemetry,
 ): AppAttestationController =
@@ -213,6 +219,7 @@ fun provideAppAttestationController(
         walletRegistrationStorageController,
         mdvmAuthContextProvider,
         walletAttestationController,
+        walletRevocationConfirmer,
         logController,
         telemetry,
     )
@@ -261,17 +268,23 @@ fun provideJwtParser(): JwtParser = DefaultJwtParser()
 @Single
 fun provideMdvmKeyManager(context: Context): MdvmKeyManager = AndroidMdvmKeyManager(context)
 
+@Single
+fun provideRaspManager(): RaspManager = RaspManagerImpl()
+
 @Factory
 fun provideMdvmController(
     mdvmApiClient: MdvmApiClient,
     mdvmKeyManager: MdvmKeyManager,
     configLogic: ConfigLogic,
     logController: LogController,
+    raspManager: RaspManager,
 ): MdvmController = MdvmControllerImpl(
     mdvmApiClient,
     mdvmKeyManager,
     configLogic,
     logController,
+    raspManager,
+    BuildConfig.RASP_KEY_ID,
 )
 
 // Singleton to hold rwsca public key in-memory during app run
@@ -279,13 +292,18 @@ fun provideMdvmController(
 fun providerRwscaController(
     rwscaApiClient: RwscaApiClient,
     mdvmKeyManager: MdvmKeyManager,
+    walletRevocationConfirmer: WalletRevocationConfirmer,
     logController: LogController,
-): RwscaController = LoggingRwscaController(
-    logController,
-    RwscaControllerImpl(
-        rwscaApiClient = rwscaApiClient,
-        mdvmKeyManager = mdvmKeyManager,
-    )
+): RwscaController = RevocationConfirmingRwscaController(
+    revocationConfirmer = walletRevocationConfirmer,
+    logController = logController,
+    delegate = LoggingRwscaController(
+        logController,
+        RwscaControllerImpl(
+            rwscaApiClient = rwscaApiClient,
+            mdvmKeyManager = mdvmKeyManager,
+        )
+    ),
 )
 
 @Single

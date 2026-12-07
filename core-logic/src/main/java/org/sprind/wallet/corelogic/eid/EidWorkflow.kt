@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.sprind.wallet.businesslogic.config.UserRuntimeConfig
 import org.sprind.wallet.businesslogic.config.isVirtual
 import org.sprind.wallet.businesslogic.model.UserPin
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -92,11 +93,15 @@ sealed class EidRequest {
         }
     }
 
-    /** The provider asks to read [effective]; accepting reads the optional rights along with [required]. */
+    /**
+     * The provider asks to read [effective]; accepting reads the optional rights along with [required].
+     * [certificate] is the provider's, which the user is shown along with the rights before consenting.
+     */
     class AccessRights(
         val required: List<AccessRight>,
         val effective: List<AccessRight>,
         val transactionInfo: String?,
+        val certificate: EidCertificate,
         private val send: () -> Unit,
     ) : EidRequest() {
 
@@ -192,6 +197,21 @@ data class AuthOutcome(val redirectUrl: String) {
 data object PinChanged
 
 /**
+ * The eID service provider's authorization certificate, which TR-03124 has the user shown before the
+ * card is read: who reads it ([subjectName]), who vouches for them ([issuerName]), the bodies
+ * overseeing them ([termsOfUsage], free text) and how long the authorization lasts.
+ */
+data class EidCertificate(
+    val subjectName: String,
+    val subjectUrl: String?,
+    val issuerName: String,
+    val issuerUrl: String?,
+    val termsOfUsage: String,
+    val validFrom: Instant,
+    val validUntil: Instant,
+)
+
+/**
  * Why a run failed. [code] is the SDK's failure code where it gave one
  * (https://www.ausweisapp.bund.de/sdk/failurecodes.html), otherwise one of the codes below.
  */
@@ -202,6 +222,8 @@ data class EidFailure(val code: String) {
         const val AUTHENTICATION_START_FAILED = "EID_AUTHENTICATION_START_FAILED"
         const val REDIRECT_MISSING = "EID_REDIRECT_MISSING"
         const val ACCESS_RIGHTS_MISSING = "EID_ACCESS_RIGHTS_MISSING"
+        const val OPTIONAL_RIGHTS_NOT_DROPPED = "EID_OPTIONAL_RIGHTS_NOT_DROPPED"
+        const val CERTIFICATE_MISSING = "EID_CERTIFICATE_MISSING"
         const val CHANGE_PIN_FAILED = "EID_CHANGE_PIN_FAILED"
         const val CARD_UNREADABLE = "EID_CARD_UNREADABLE"
         const val CARD_DEACTIVATED = "EID_CARD_DEACTIVATED"

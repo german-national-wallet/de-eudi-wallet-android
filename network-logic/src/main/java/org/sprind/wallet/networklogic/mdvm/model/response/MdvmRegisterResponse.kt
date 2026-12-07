@@ -27,4 +27,5 @@ data class MdvmRegisterResponse(
 @Serializable
 data class MdvmChallengeResponse(
     val mdvm_auth_challenge: String,
+    val mdvm_rasp_challenge: String? = null,
 )

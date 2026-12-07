@@ -57,7 +57,7 @@ internal class RefreshUrlInteractorImpl(
     private val httpClient: OkHttpClient,
 ) : RefreshUrlInteractor {
 
-    private val logTag = javaClass.simpleName
+    private val logTag = "RefreshUrlInteractor"
     private val genericErrorMessage
         get() = resourceProvider.getString(R.string.generic_error_message)
 

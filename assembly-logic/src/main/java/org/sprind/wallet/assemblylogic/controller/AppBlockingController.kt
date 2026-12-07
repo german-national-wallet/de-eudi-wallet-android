@@ -17,6 +17,7 @@
 package org.sprind.wallet.assemblylogic.controller
 
 import eu.europa.ec.businesslogic.config.ConfigLogic
+import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedStore
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.businesslogic.model.SemanticVersion
 import org.sprind.wallet.corelogic.platformauth.PlatformAuthInvariant
@@ -61,6 +62,7 @@ class AppBlockingControllerImpl(
     private val featureFlagUpdateService: FeatureFlagUpdateService,
     private val platformAuthenticationProvider: PlatformAuthenticationProvider,
     private val walletRevokedProvider: WalletRevokedProvider,
+    private val appVersionOutdatedStore: AppVersionOutdatedStore,
 ) : AppBlockingController {
 
     override fun blockingState(rules: Set<AppBlockingRule>): AppBlockingState? {
@@ -88,6 +90,8 @@ class AppBlockingControllerImpl(
     }
 
     private fun isMinimumAppVersionBlocked(): Boolean {
+        // MDVM rejected this version; the flag check below stays, as not every flow reaches MDVM
+        if (appVersionOutdatedStore.outdatedFlow.value) return true
         val currentVersion = SemanticVersion.parse(configLogic.appVersion) ?: return false
         val minimumVersion = SemanticVersion.parse(
             featureFlagManager.getFlagValue(FeatureFlag.minimumAppVersion)

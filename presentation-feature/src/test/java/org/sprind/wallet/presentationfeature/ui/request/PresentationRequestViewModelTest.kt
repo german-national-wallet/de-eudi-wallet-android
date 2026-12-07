@@ -1,6 +1,9 @@
 package org.sprind.wallet.presentationfeature.ui.request
 
 import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import eu.europa.ec.authenticationlogic.jwt.InstantProvider
 import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.commonfeature.config.PresentationMode
@@ -17,6 +20,11 @@ import eu.europa.ec.commonfeature.ui.request.model.ExpandedUiItem
 import eu.europa.ec.commonfeature.ui.request.model.RequestDocumentClaim
 import eu.europa.ec.commonfeature.ui.request.model.RequestDocumentItemUi
 import eu.europa.ec.corelogic.di.AppCoroutineScope
+import eu.europa.ec.corelogic.di.PRESENTATION_SCOPE_ID
+import eu.europa.ec.corelogic.di.WalletPresentationScope
+import eu.europa.ec.corelogic.di.closePresentationScope
+import eu.europa.ec.corelogic.di.currentPresentationScope
+import eu.europa.ec.corelogic.di.getOrCreatePresentationScope
 import eu.europa.ec.presentationfeature.interactor.PresentationDocumentSubmissionPartialState
 import eu.europa.ec.presentationfeature.interactor.PresentationRejectionPartialState
 import eu.europa.ec.presentationfeature.interactor.PresentationRequestInteractor
@@ -35,6 +43,8 @@ import eu.europa.ec.uilogic.component.ListItemData
 import eu.europa.ec.uilogic.component.ListItemMainContentData
 import eu.europa.ec.uilogic.component.dialog.GenericErrorDialogConfig
 import eu.europa.ec.uilogic.navigation.DashboardScreens
+import eu.europa.ec.uilogic.navigation.IssuanceScreens
+import eu.europa.ec.uilogic.navigation.ModuleRoute
 import eu.europa.ec.uilogic.navigation.PresentationScreens
 import eu.europa.ec.uilogic.serializer.UiSerializer
 import eu.europa.ec.uilogic.serializer.UiSerializerImpl
@@ -49,6 +59,10 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+import org.koin.mp.KoinPlatform
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
@@ -67,6 +81,8 @@ import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.analyticslogic.controller.TelemetryConstants
 import org.sprind.wallet.authenticationlogic.model.MdvmError
 import org.sprind.wallet.authenticationlogic.model.RwscaError
+import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolder
+import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolderImpl
 import org.sprind.wallet.businesslogic.model.UserPinImpl
 import org.sprind.wallet.commonfeature.interactor.DocumentDeletionPartialState
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
@@ -617,6 +633,247 @@ class PresentationRequestViewModelTest {
                 verify(presentationRequestInteractor).stopPresentation()
             }
         }
+
+    @Test
+    fun `when the verifier asks for a redirect, the URI is opened, then the Dashboard, dropping the presentation flow from the back stack`() =
+        coroutineRule.runTest {
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            whenever(presentationRequestInteractor.initiatorRoute).thenReturn("")
+            whenever(presentationRequestInteractor.processRequest()).thenReturn(
+                flowOf(
+                    PresentationRequestProcessPartialState.Redirect(
+                        uri = URI.create("https://verifier.example.com/done")
+                    )
+                )
+            )
+
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+
+            val deepLink = subject.effect.awaitFirstOf<Effect.Navigation.DeepLink>()
+            assertEquals("https://verifier.example.com/done", deepLink.link.toString())
+            val exit = subject.effect.awaitFirstOf<Effect.Navigation.SwitchScreen>()
+            assertEquals(DashboardScreens.Dashboard.screenRoute, exit.screenRoute)
+            assertEquals(ModuleRoute.PresentationModule.route, exit.popUpRoute)
+        }
+
+    // region WD-5303: a presentation that succeeds on this screen goes to the Dashboard
+
+    @Test
+    fun `an OpenID4VP presentation that succeeds on this screen goes to the Dashboard, dropping the presentation flow from the back stack`() =
+        coroutineRule.runTest {
+            givenPresentationSucceeds()
+
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+
+            val effect = subject.effect.awaitFirstOf<Effect.Navigation.SwitchScreen>()
+            assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
+            assertEquals(ModuleRoute.PresentationModule.route, effect.popUpRoute)
+        }
+
+    @Test
+    fun `an OpenID4VP presentation that succeeds on this screen is torn down after the batch refresh, then goes to the Dashboard`() =
+        coroutineRule.runTest {
+            withPresentationScope {
+                givenPresentationSucceeds()
+                assertTrue(presentationScopeIsOpen())
+
+                subject.typeIntoPinField("123456")
+                subject.setEvent(Event.ConfirmPin)
+
+                val effect = subject.effect.awaitFirstOf<Effect.Navigation.SwitchScreen>()
+                assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
+                inOrder(presentationRequestInteractor) {
+                    verify(presentationRequestInteractor).reissueLowBatchDocumentsIfNeeded()
+                    verify(presentationRequestInteractor).stopPresentation()
+                }
+                assertFalse(presentationScopeIsOpen())
+            }
+        }
+
+    @Test
+    fun `an OpenID4VP presentation started from issuance that succeeds goes to the Dashboard and closes its scope`() =
+        // Without a redirect the interrupted issuance cannot continue, so unlike a redirect the
+        // scope is not kept for it.
+        coroutineRule.runTest {
+            withPresentationScope {
+                givenPresentationSucceeds()
+                whenever(presentationRequestInteractor.initiatorRoute)
+                    .thenReturn(IssuanceScreens.DocumentOffer.screenRoute)
+                assertTrue(presentationScopeIsOpen())
+
+                subject.typeIntoPinField("123456")
+                subject.setEvent(Event.ConfirmPin)
+
+                val effect = subject.effect.awaitFirstOf<Effect.Navigation.SwitchScreen>()
+                assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
+                verify(presentationRequestInteractor).stopPresentation()
+                assertFalse(presentationScopeIsOpen())
+            }
+        }
+
+    @Test
+    fun `after an OpenID4VP presentation succeeds, clearing this screen later leaves the next presentation's scope open`() =
+        // The request entry stays on the back stack below the Dashboard and is cleared only when
+        // the next presentation's link pops it, after that presentation opened its own scope.
+        coroutineRule.runTest {
+            withPresentationScope {
+                givenPresentationSucceeds()
+
+                subject.typeIntoPinField("123456")
+                subject.setEvent(Event.ConfirmPin)
+                subject.effect.awaitFirstOf<Effect.Navigation.SwitchScreen>()
+                assertFalse(presentationScopeIsOpen())
+
+                getOrCreatePresentationScope()
+                // What onCleared() runs once the request screen leaves the back stack.
+                subject.cleanUp()
+                coroutineRule.testScope.advanceUntilIdle()
+
+                assertTrue(presentationScopeIsOpen())
+                verify(presentationRequestInteractor, times(1)).stopPresentation()
+            }
+        }
+
+    @Test
+    fun `for contrast, a redirect tears the presentation down and closes its scope`() =
+        coroutineRule.runTest {
+            withPresentationScope {
+                whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+                whenever(presentationRequestInteractor.initiatorRoute).thenReturn("")
+                whenever(presentationRequestInteractor.processRequest()).thenReturn(
+                    flowOf(
+                        PresentationRequestProcessPartialState.Redirect(
+                            uri = URI.create("https://verifier.example.com/done")
+                        )
+                    )
+                )
+                assertTrue(presentationScopeIsOpen())
+
+                subject.typeIntoPinField("123456")
+                subject.setEvent(Event.ConfirmPin)
+                coroutineRule.testScope.advanceUntilIdle()
+
+                verify(presentationRequestInteractor).stopPresentation()
+                assertFalse(presentationScopeIsOpen())
+            }
+        }
+
+    private suspend fun givenPresentationSucceeds() {
+        whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+        whenever(presentationRequestInteractor.processRequest()).thenReturn(
+            flowOf(PresentationRequestProcessPartialState.Success)
+        )
+    }
+
+    /**
+     * Runs [block] with the app's presentation scope open, as the dashboard opens it before a
+     * presentation, so a test can tell whether the view model closed it.
+     *
+     * `subject` must be built inside [block] (it is `by lazy` for this): the view model captures the
+     * scope when it is constructed, and one built before the scope opens captures nothing, which
+     * would make a test that expects the scope to stay open pass vacuously.
+     */
+    private inline fun withPresentationScope(block: () -> Unit) {
+        startKoin {
+            modules(
+                module {
+                    // Resolved by the scope's close callback.
+                    single<RwscaPinSessionHolder> { RwscaPinSessionHolderImpl() }
+                    scope<WalletPresentationScope> { }
+                }
+            )
+        }
+        try {
+            getOrCreatePresentationScope()
+            block()
+        } finally {
+            closePresentationScope(currentPresentationScope())
+            stopKoin()
+        }
+    }
+
+    private fun presentationScopeIsOpen(): Boolean =
+        KoinPlatform.getKoin().getScopeOrNull(PRESENTATION_SCOPE_ID)?.closed == false
+
+    // endregion
+
+    // region WD-5340: a request closes only its own presentation scope
+
+    @Test
+    fun `a declined request removed from the back stack after the next presentation started leaves THAT presentation's scope open`() =
+        coroutineRule.runTest {
+            withPresentationScope {
+                whenever(presentationRequestInteractor.rejectPresentation())
+                    .thenReturn(PresentationRejectionPartialState.Delivered)
+                val backStackEntry = ViewModelStore()
+                ViewModelProvider(backStackEntry, providing(subject))[PresentationRequestViewModel::class.java]
+
+                subject.setEvent(Event.ConfirmClickOnCancelConfirmationDialog)
+                subject.effect.awaitFirstOf<Effect.Navigation.SwitchScreen>()
+                coroutineRule.testScope.advanceUntilIdle()
+                assertFalse(presentationScopeIsOpen())
+
+                getOrCreatePresentationScope()
+                // What Navigation does when the entry leaves the back stack.
+                backStackEntry.clear()
+                coroutineRule.testScope.advanceUntilIdle()
+
+                assertTrue(presentationScopeIsOpen())
+            }
+        }
+
+    @Test
+    fun `leaving the request screen without a decision closes its presentation scope`() =
+        coroutineRule.runTest {
+            withPresentationScope {
+                val backStackEntry = ViewModelStore()
+                ViewModelProvider(backStackEntry, providing(subject))[PresentationRequestViewModel::class.java]
+
+                backStackEntry.clear()
+                coroutineRule.testScope.advanceUntilIdle()
+
+                assertFalse(presentationScopeIsOpen())
+            }
+        }
+
+    @Test
+    fun `a presentation started from issuance that redirects keeps the scope for that issuance, also once the request screen is gone`() =
+        coroutineRule.runTest {
+            withPresentationScope {
+                whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+                whenever(presentationRequestInteractor.initiatorRoute)
+                    .thenReturn(IssuanceScreens.DocumentOffer.screenRoute)
+                whenever(presentationRequestInteractor.processRequest()).thenReturn(
+                    flowOf(
+                        PresentationRequestProcessPartialState.Redirect(
+                            uri = URI.create("https://verifier.example.com/done")
+                        )
+                    )
+                )
+                val backStackEntry = ViewModelStore()
+                ViewModelProvider(backStackEntry, providing(subject))[PresentationRequestViewModel::class.java]
+
+                subject.typeIntoPinField("123456")
+                subject.setEvent(Event.ConfirmPin)
+                subject.effect.awaitFirstOf<Effect.Navigation.PopTo>()
+                coroutineRule.testScope.advanceUntilIdle()
+                assertTrue(presentationScopeIsOpen())
+
+                backStackEntry.clear()
+                coroutineRule.testScope.advanceUntilIdle()
+
+                assertTrue(presentationScopeIsOpen())
+            }
+        }
+
+    private fun providing(viewModel: ViewModel) = object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = viewModel as T
+    }
+
+    // endregion
 
     @Test
     fun `a locked Digital ID code refuses the request, then opens the locked Digital ID screen`() =
@@ -1207,7 +1464,7 @@ class PresentationRequestViewModelTest {
         }
 
     @Test
-    fun `when submitting fails intermittently, retry re-sends the documents and continues to success`() =
+    fun `when submitting fails intermittently, retry re-sends the documents and continues to the Dashboard`() =
         coroutineRule.runTest {
             val processStates = MutableSharedFlow<PresentationRequestProcessPartialState>(replay = 1)
             processStates.emit(PresentationRequestProcessPartialState.RequestReadyToBeSent)
@@ -1237,7 +1494,7 @@ class PresentationRequestViewModelTest {
 
             // AC2: the retry re-sends the documents (it does not re-fetch the request);
             // the verifier's response then reaches the still-running processRequest()
-            // collector, which navigates to the success screen.
+            // collector, which navigates to the Dashboard.
             dialog.onPrimaryButtonClick()
             coroutineRule.testScope.advanceUntilIdle()
 
@@ -1250,7 +1507,7 @@ class PresentationRequestViewModelTest {
             coroutineRule.testScope.advanceUntilIdle()
 
             val effect = subject.effect.awaitFirstOf<Effect.Navigation.SwitchScreen>()
-            assertEquals(subject.getNextScreen(), effect.screenRoute)
+            assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
         }
 
     @Test
@@ -1588,7 +1845,7 @@ class PresentationRequestViewModelTest {
         val dialog = assertNotNull(subject.viewState.value.errorDialog)
         assertEquals(R.string.global_no_internet_error_title, dialog.titleRes)
         assertEquals(R.string.global_no_internet_error_prim_button, dialog.primaryButtonTextRes)
-        assertEquals(R.string.global_no_internet_error_sec_button, dialog.secondaryButtonTextRes)
+        assertEquals(R.string.global_no_internet_error_sec_button_android, dialog.secondaryButtonTextRes)
         assertEquals(R.string.global_close_button, dialog.tertiaryButtonTextRes)
         assertNull(dialog.errorCode)
         return dialog

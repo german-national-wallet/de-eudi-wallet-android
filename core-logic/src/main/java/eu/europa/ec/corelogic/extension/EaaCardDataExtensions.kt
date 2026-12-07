@@ -36,26 +36,25 @@ private val MAX_PLAUSIBLE_VALIDITY: Instant =
 /**
  * Maps an [IssuedDocument] to [EaaCardData] for display by the EAA card composable.
  *
- * Resolves the localized issuer metadata for [locale], derives a credential name
- * from the metadata display name (falling back to the format-specific type), and
- * reads the validity instant from [IssuedDocument.getValidUntil]. Must be called
- * in a suspend context because [IssuedDocument.getValidUntil] is suspend.
+ * The card names the credential (its localized display name, falling back to the
+ * format-specific type) and its provider: [providerName] when the caller has the provider
+ * from its registration certificate, otherwise (null) the issuer display stored with the document,
+ * which needs no request to the issuer.
+ * Must be called in a suspend context because [IssuedDocument.getValidUntil] is suspend.
  */
-suspend fun IssuedDocument.toEaaCardData(locale: Locale): EaaCardData {
+suspend fun IssuedDocument.toEaaCardData(locale: Locale, providerName: String?): EaaCardData {
     val metadata = localizedIssuerMetadata(locale)
     val credentialType = when (val format = format) {
         is MsoMdocFormat -> format.docType
         is SdJwtVcFormat -> format.vct
     }
-    val description = metadata?.description ?: credentialType
-    val name = metadata?.name ?: credentialType
     val validityDate = getValidUntil()
         .getOrNull()
         ?.takeIf { it.isBefore(MAX_PLAUSIBLE_VALIDITY) }
     return EaaCardData(
         id = id,
-        description = description,
-        name = name,
+        description = metadata?.name ?: credentialType,
+        name = providerName ?: localizedIssuerName(locale),
         backgroundColor = metadata?.backgroundColor,
         backgroundImageUri = metadata?.backgroundImageUri,
         logoUri = metadata?.logo?.uri,
@@ -67,14 +66,12 @@ suspend fun IssuedDocument.toEaaCardData(locale: Locale): EaaCardData {
  * Maps an [Offer.OfferedDocument] to [EaaCardData] for display on the issuance
  * offer screen.
  *
- * Resolves the localized credential display name and description from the
- * configuration metadata (both falling back to the format-specific type, as
- * [IssuedDocument.toEaaCardData] does, so a credential reads the same on the offer
- * as it will once it is in the wallet), and pulls branding (background color/image,
- * logo) from the per-credential display. Validity date is not available at offer
- * time, so it is always null.
+ * Names the credential as [IssuedDocument.toEaaCardData] does, so a credential reads the
+ * same on the offer as it will once it is in the wallet, and its provider as
+ * [providerName]. Branding (background color/image, logo) comes from the per-credential
+ * display. Validity date is not available at offer time, so it is always null.
  */
-fun Offer.OfferedDocument.toEaaCardData(locale: Locale): EaaCardData {
+fun Offer.OfferedDocument.toEaaCardData(locale: Locale, providerName: String): EaaCardData {
     val display = configuration.credentialMetadata?.display?.getLocalizedValue(
         userLocale = locale,
         localeExtractor = { it.locale },
@@ -86,12 +83,10 @@ fun Offer.OfferedDocument.toEaaCardData(locale: Locale): EaaCardData {
         is SdJwtVcFormat -> format.vct
         null -> configurationIdentifier.toString()
     }
-    val name = display?.name ?: credentialType
-    val description = display?.description ?: credentialType
     return EaaCardData(
         id = configurationIdentifier.toString(),
-        description = description,
-        name = name,
+        description = display?.name ?: credentialType,
+        name = providerName,
         backgroundColor = display?.backgroundColor,
         backgroundImageUri = display?.backgroundImage,
         logoUri = display?.logo?.uri,

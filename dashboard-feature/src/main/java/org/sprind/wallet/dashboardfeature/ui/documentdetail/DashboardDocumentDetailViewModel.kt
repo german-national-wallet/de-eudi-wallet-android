@@ -4,8 +4,11 @@ import androidx.lifecycle.viewModelScope
 import org.sprind.wallet.dashboardfeature.interactor.DashboardDocumentDetailDeleteDocumentPartialState
 import org.sprind.wallet.dashboardfeature.interactor.DashboardDocumentDetailInteractor
 import org.sprind.wallet.dashboardfeature.interactor.DashboardDocumentDetailInteractorGetDocumentDetail
+import eu.europa.ec.commonfeature.model.DocumentType
+import eu.europa.ec.commonfeature.ui.issuer_details.model.IssuerInfo
 import eu.europa.ec.corelogic.extension.EaaCardData
 import eu.europa.ec.eudi.wallet.document.DocumentId
+import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.uilogic.component.content.ContentErrorConfig
 import eu.europa.ec.uilogic.mvi.MviViewModel
 import eu.europa.ec.uilogic.mvi.ViewEvent
@@ -15,9 +18,12 @@ import eu.europa.ec.uilogic.navigation.DashboardScreens
 import eu.europa.ec.uilogic.navigation.IssuanceScreens
 import eu.europa.ec.uilogic.navigation.helper.generateComposableArguments
 import eu.europa.ec.uilogic.navigation.helper.generateComposableNavigationLink
+import eu.europa.ec.resourceslogic.provider.ResourceProvider
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.koin.android.annotation.KoinViewModel
 import org.koin.core.annotation.InjectedParam
+import org.sprind.wallet.commonfeature.ui.issuerdetails.withProvider
 import org.sprind.wallet.dashboardfeature.ui.activities.CredentialActivitiesRoute
 
 data class State(
@@ -28,11 +34,9 @@ data class State(
     val isLoading: Boolean = false,
     val error: ContentErrorConfig? = null,
     val physicalDocumentName: String = "",
-    val topBarBackgroundColor: String? = null,
-    val topBarBackgroundImageUri: String? = null,
-    val topBarTextColor: String? = null,
     val eaaCardData: EaaCardData? = null,
     val isPid: Boolean = false,
+    val showDeleteDialog: Boolean = false,
 ) : ViewState
 
 
@@ -41,6 +45,8 @@ sealed class Event : ViewEvent {
     data class GoToDocumentDetails(val docId: String) : Event()
     data object GoToIssuerDetails : Event()
     data object GoToActivities : Event()
+    data object DeleteClicked : Event()
+    data object DeleteDismissed : Event()
     data object DeleteDocument : Event()
     data object OnBackPressed : Event()
 }
@@ -50,6 +56,7 @@ sealed class Effect : ViewSideEffect {
         data object Pop : Navigation()
         data object Restart : Navigation()
         data class OpenActivities(val route: CredentialActivitiesRoute) : Navigation()
+        data class OpenIssuerDetails(val issuerInfo: IssuerInfo) : Navigation()
         data class SwitchScreen(
             val screenRoute: String,
             val popUpToScreenRoute: String = DashboardScreens.Dashboard.screenRoute,
@@ -61,22 +68,53 @@ sealed class Effect : ViewSideEffect {
 @KoinViewModel
 class DashboardDocumentDetailViewModel(
     private val dashboardDocumentDetailInteractor: DashboardDocumentDetailInteractor,
+    private val resourceProvider: ResourceProvider,
     @InjectedParam private val documentId: DocumentId,
 ) : MviViewModel<Event, State, Effect>() {
+
+    private var issuerDetailsJob: Job? = null
     override fun setInitialState(): State {
-        return State(docId = documentId)
+        // Loading until the document is known, so no header is drawn before the first Init.
+        return State(docId = documentId, isLoading = true)
     }
 
     override fun handleEvents(event: Event) {
         when (event) {
             Event.Init -> getMainDocument(documentId)
             is Event.GoToDocumentDetails -> goToDocumentDetailsData(event.docId)
+            Event.DeleteClicked -> setState { copy(showDeleteDialog = true) }
+            Event.DeleteDismissed -> setState { copy(showDeleteDialog = false) }
             Event.DeleteDocument -> deleteDocument(documentId)
             Event.GoToActivities -> setEffect {
                 Effect.Navigation.OpenActivities(CredentialActivitiesRoute(documentId))
             }
-            Event.GoToIssuerDetails -> {} //TODO add navigation
+            Event.GoToIssuerDetails -> goToIssuerDetails()
             Event.OnBackPressed -> setEffect { Effect.Navigation.Pop }
+        }
+    }
+
+    // The issuer is asked for its registration certificate only when its details are opened.
+    private fun goToIssuerDetails() {
+        if (issuerDetailsJob?.isActive == true) return
+        val state = viewState.value
+        val issuerInfo = if (state.isPid) {
+            IssuerInfo(
+                issuerName = resourceProvider.getString(R.string.__variable_text_pid_service_provider_var_issuer_name),
+                imageRes = R.drawable.bundesdruckerei_logo_squared,
+                documentType = DocumentType.PID,
+            )
+        } else {
+            IssuerInfo(
+                issuerName = state.eaaCardData?.name.orEmpty(),
+                logoUri = state.eaaCardData?.logoUri?.toString(),
+                documentType = DocumentType.EAA,
+            )
+        }
+        issuerDetailsJob = viewModelScope.launch {
+            val provider = dashboardDocumentDetailInteractor.resolveProvider(documentId)
+            setEffect {
+                Effect.Navigation.OpenIssuerDetails(provider?.let(issuerInfo::withProvider) ?: issuerInfo)
+            }
         }
     }
 
@@ -130,9 +168,6 @@ class DashboardDocumentDetailViewModel(
                                 createdOn = response.createdOn,
                                 documentType = response.documentType,
                                 physicalDocumentName = response.physicalDocumentName,
-                                topBarBackgroundColor = response.topBarBackgroundColor,
-                                topBarBackgroundImageUri = response.topBarBackgroundImageUri,
-                                topBarTextColor = response.topBarTextColor,
                                 eaaCardData = response.eaaCardData,
                                 isPid = response.isPid,
                             )
@@ -147,7 +182,8 @@ class DashboardDocumentDetailViewModel(
         setState {
             copy(
                 isLoading = true,
-                error = null
+                error = null,
+                showDeleteDialog = false
             )
         }
 

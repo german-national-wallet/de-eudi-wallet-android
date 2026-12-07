@@ -17,6 +17,7 @@
 package eu.europa.ec.uilogic.component.wrap
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +38,7 @@ fun WrapAsyncImage(
     error: IconData? = null,
     fallback: IconData? = null,
     contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
     imageLoader: ImageLoader = koinInject(),
     onError: (() -> Unit)? = null,
 ) {
@@ -53,6 +55,7 @@ fun WrapAsyncImage(
         fallback = fallback?.resourceId?.let { painterResource(it) },
         placeholder = placeholder?.resourceId?.let { painterResource(it) },
         contentScale = contentScale,
+        alignment = alignment,
         onError = onError?.let { callback -> { callback() } },
     )
 }

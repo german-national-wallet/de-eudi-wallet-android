@@ -140,16 +140,6 @@
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <data
-                    android:host="${deepLinkHost}"
-                    android:scheme="${deepLinkScheme}" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data
                     android:host="${eudiOpenid4vpHost}"
                     android:scheme="${eudiOpenid4vpScheme}" />
 
@@ -209,16 +199,18 @@
                     android:scheme="${credentialOfferHaipScheme}" />
 
             </intent-filter>
-            <intent-filter>
+            <!-- OpenID4VCI authorization redirect: https://<appLinkHost>/authorization, a
+                 verified App Link. The host's assetlinks.json names only this flavor, so no other
+                 app can claim the redirect. -->
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
 
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <!-- OpenID4VCI authorization redirect: <applicationId>:/authorization.
-                     The URI has no host, so Android matches on the scheme alone (path attributes
-                     are ignored without a host); DeepLinkType.ISSUANCE checks the path. -->
-                <data android:scheme="${openId4VciAuthorizationScheme}" />
+                <data android:scheme="https" />
+                <data android:host="${appLinkHost}" />
+                <data android:path="${openId4VciAuthorizationPath}" />
 
             </intent-filter>
         </activity>

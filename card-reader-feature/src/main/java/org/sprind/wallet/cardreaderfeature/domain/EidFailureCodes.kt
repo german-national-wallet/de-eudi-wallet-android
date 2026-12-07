@@ -38,6 +38,8 @@ internal val unrecoverableCodes = setOf(
     // TODO WD-4778 a blocked PIN is not unblocked in this app.
     PIN_BLOCKED,
     EidFailure.ACCESS_RIGHTS_MISSING,
+    // The provider asks for more than the consent shows; a retry asks for the same again.
+    EidFailure.OPTIONAL_RIGHTS_NOT_DROPPED,
     EidFailure.REDIRECT_MISSING,
     "Pre_Verification_No_Test_Environment",
     "Get_TcToken_Client_Error",

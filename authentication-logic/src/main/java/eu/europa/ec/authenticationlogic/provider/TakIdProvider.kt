@@ -8,7 +8,7 @@ interface TakIdProvider {
 }
 
 internal class TakIdProviderImpl(private val logController: LogController) : TakIdProvider {
-    private val logTag = javaClass.simpleName
+    private val logTag = "TakIdProvider"
 
     override var takId: String? = null
         set(value) {

@@ -5,6 +5,11 @@ import eu.europa.ec.businesslogic.controller.log.LogController
 import eu.europa.ec.commonfeature.ui.loading.Effect
 import eu.europa.ec.commonfeature.ui.loading.Event
 import eu.europa.ec.corelogic.controller.IssueDocumentsPartialState
+import eu.europa.ec.corelogic.di.PRESENTATION_SCOPE_ID
+import eu.europa.ec.corelogic.di.WalletPresentationScope
+import eu.europa.ec.corelogic.di.closePresentationScope
+import eu.europa.ec.corelogic.di.currentPresentationScope
+import eu.europa.ec.corelogic.di.getOrCreatePresentationScope
 import eu.europa.ec.presentationfeature.interactor.PresentationLoadingInteractor
 import eu.europa.ec.presentationfeature.interactor.PresentationLoadingObserveResponsePartialState
 import eu.europa.ec.presentationfeature.interactor.PresentationLoadingReissuePartialState
@@ -15,7 +20,8 @@ import eu.europa.ec.testlogic.base.TestApplication
 import eu.europa.ec.testlogic.extension.runFlowTest
 import eu.europa.ec.testlogic.extension.runTest
 import eu.europa.ec.testlogic.rule.CoroutineTestRule
-import eu.europa.ec.uilogic.navigation.PresentationScreens
+import eu.europa.ec.uilogic.navigation.DashboardScreens
+import eu.europa.ec.uilogic.navigation.ModuleRoute
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +32,13 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+import org.koin.mp.KoinPlatform
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -35,11 +46,15 @@ import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.sprind.wallet.analyticslogic.controller.Telemetry
+import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolder
+import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolderImpl
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
+import java.net.URI
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = TestApplication::class)
@@ -303,11 +318,11 @@ class PresentationLoadingViewModelTest {
         }
 
     @Test
-    fun `when sendRequestedDocuments fails intermittently, a successful retry continues to the success screen`() =
+    fun `when sendRequestedDocuments fails intermittently, a successful retry continues to the Dashboard`() =
         coroutineRule.runTest {
             // First attempt: the send step fails with a transient timeout.
             // Retry (Event.DoWork) re-runs the flow; the re-send succeeds and the
-            // verifier's response arrives, so the flow continues to the success screen.
+            // verifier's response arrives, so the flow continues to the Dashboard.
             whenever(interactor.observeResponse()).thenReturn(
                 flowOf(PresentationLoadingObserveResponsePartialState.RequestReadyToBeSent),
                 flowOf(
@@ -343,10 +358,7 @@ class PresentationLoadingViewModelTest {
                 verify(interactor, times(2)).sendRequestedDocuments()
                 assertEquals(null, subject.viewState.value.errorDialog)
                 val effect = assertIs<Effect.Navigation.SwitchScreen>(awaitItem())
-                assertEquals(
-                    PresentationScreens.PresentationSuccess.screenRoute,
-                    effect.screenRoute,
-                )
+                assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
             }
         }
 
@@ -375,6 +387,145 @@ class PresentationLoadingViewModelTest {
             coroutineRule.testScope.testScheduler.runCurrent()
             verify(interactor, times(1)).sendRequestedDocuments()
         }
+
+    //endregion
+
+    //region WD-5303: a presentation that succeeds goes to the Dashboard
+
+    @Test
+    fun `an OpenID4VP presentation that succeeds on the loading screen is torn down after the batch refresh, then goes to the Dashboard, dropping the presentation flow from the back stack`() =
+        coroutineRule.runTest {
+            withPresentationScope {
+                whenever(interactor.observeResponse()).thenReturn(
+                    flowOf(PresentationLoadingObserveResponsePartialState.Success)
+                )
+                whenever(interactor.reissueLowBatchDocuments()).thenReturn(
+                    flowOf(PresentationLoadingReissuePartialState.NotNeeded)
+                )
+                assertTrue(presentationScopeIsOpen())
+
+                subject.effect.runFlowTest {
+                    subject.setEvent(Event.DoWork(context = mockContext))
+                    coroutineRule.testScope.advanceUntilIdle()
+
+                    val effect = assertIs<Effect.Navigation.SwitchScreen>(awaitItem())
+                    assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
+                    assertEquals(ModuleRoute.PresentationModule.route, effect.popUpRoute)
+                }
+
+                inOrder(interactor) {
+                    verify(interactor).reissueLowBatchDocuments()
+                    verify(interactor).stopPresentation()
+                }
+                assertFalse(presentationScopeIsOpen())
+            }
+        }
+
+    @Test
+    fun `an OpenID4VP presentation that succeeds and then disconnects navigates and tears down only once`() =
+        coroutineRule.runTest {
+            // The interactor maps a later Disconnected to Success as well.
+            whenever(interactor.observeResponse()).thenReturn(
+                flowOf(
+                    PresentationLoadingObserveResponsePartialState.Success,
+                    PresentationLoadingObserveResponsePartialState.Success,
+                )
+            )
+            whenever(interactor.reissueLowBatchDocuments()).thenReturn(
+                flowOf(PresentationLoadingReissuePartialState.NotNeeded)
+            )
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.DoWork(context = mockContext))
+                coroutineRule.testScope.advanceUntilIdle()
+
+                val effect = assertIs<Effect.Navigation.SwitchScreen>(awaitItem())
+                assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
+                expectNoEvents()
+            }
+
+            verify(interactor, times(1)).reissueLowBatchDocuments()
+            verify(interactor, times(1)).stopPresentation()
+        }
+
+    @Test
+    fun `an OpenID4VP presentation that redirects on the loading screen opens the URI, then goes to the Dashboard, dropping the presentation flow from the back stack`() =
+        coroutineRule.runTest {
+            val redirectUri = URI.create("https://verifier.example.com/done")
+            whenever(interactor.observeResponse()).thenReturn(
+                flowOf(PresentationLoadingObserveResponsePartialState.Redirect(uri = redirectUri))
+            )
+            whenever(interactor.reissueLowBatchDocuments()).thenReturn(
+                flowOf(PresentationLoadingReissuePartialState.NotNeeded)
+            )
+            whenever(interactor.initiatorRoute).thenReturn("")
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.DoWork(context = mockContext))
+                coroutineRule.testScope.advanceUntilIdle()
+
+                val deepLink = assertIs<Effect.Navigation.DeepLink>(awaitItem())
+                assertEquals(redirectUri.toString(), deepLink.link.toString())
+                val effect = assertIs<Effect.Navigation.SwitchScreen>(awaitItem())
+                assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
+                assertEquals(ModuleRoute.PresentationModule.route, effect.popUpRoute)
+            }
+        }
+
+    @Test
+    fun `a redirect on the loading screen tears the presentation down and closes its scope`() =
+        coroutineRule.runTest {
+            withPresentationScope {
+                whenever(interactor.observeResponse()).thenReturn(
+                    flowOf(
+                        PresentationLoadingObserveResponsePartialState.Redirect(
+                            uri = URI.create("https://verifier.example.com/done")
+                        )
+                    )
+                )
+                whenever(interactor.reissueLowBatchDocuments()).thenReturn(
+                    flowOf(PresentationLoadingReissuePartialState.NotNeeded)
+                )
+                whenever(interactor.initiatorRoute).thenReturn("")
+                assertTrue(presentationScopeIsOpen())
+
+                subject.setEvent(Event.DoWork(context = mockContext))
+                coroutineRule.testScope.advanceUntilIdle()
+
+                verify(interactor).stopPresentation()
+                assertFalse(presentationScopeIsOpen())
+            }
+        }
+
+    /**
+     * Runs [block] with the app's presentation scope open, as the dashboard opens it before a
+     * presentation, so a test can tell whether the view model closed it.
+     *
+     * `subject` must be built inside [block] (it is `by lazy` for this): the view model captures the
+     * scope when it is constructed, and one built before the scope opens captures nothing, which
+     * would make a test that expects the scope to stay open pass vacuously.
+     */
+    private inline fun withPresentationScope(block: () -> Unit) {
+        startKoin {
+            modules(
+                module {
+                    // Resolved by the scope's close callback.
+                    single<RwscaPinSessionHolder> { RwscaPinSessionHolderImpl() }
+                    scope<WalletPresentationScope> { }
+                }
+            )
+        }
+        try {
+            getOrCreatePresentationScope()
+            block()
+        } finally {
+            closePresentationScope(currentPresentationScope())
+            stopKoin()
+        }
+    }
+
+    private fun presentationScopeIsOpen(): Boolean =
+        KoinPlatform.getKoin().getScopeOrNull(PRESENTATION_SCOPE_ID)?.closed == false
 
     //endregion
 }

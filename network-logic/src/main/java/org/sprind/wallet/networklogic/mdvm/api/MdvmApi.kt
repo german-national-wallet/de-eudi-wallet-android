@@ -20,6 +20,7 @@ import eu.europa.ec.networklogic.di.WalletBackend
 import okhttp3.OkHttpClient
 import org.sprind.wallet.networklogic.common.HttpMessageSigningInterceptor
 import org.sprind.wallet.networklogic.mdvm.model.MdvmApiResult
+import org.sprind.wallet.networklogic.mdvm.model.request.MdvmChallengeRequest
 import org.sprind.wallet.networklogic.mdvm.model.request.MdvmRegisterRequest
 import org.sprind.wallet.networklogic.mdvm.model.request.MdvmRenewalRequest
 import org.sprind.wallet.networklogic.mdvm.model.response.MdvmChallengeResponse
@@ -68,6 +69,7 @@ enum class MdvmSkipIntegrityChecksHeaderValue(val value: String) {
 interface MdvmApi {
     @POST("/v1/mdvm/challenge")
     suspend fun challenge(
+        @Body request: MdvmChallengeRequest,
     ): Response<MdvmChallengeResponse>
 }
 
@@ -115,7 +117,10 @@ interface DoubleSigningMdvmApi {
  * Provides access to [MdvmApi] endpoints.
  */
 interface MdvmApiClient {
-    suspend fun challenge(): MdvmApiResult<MdvmChallengeResponse>
+    /**
+     * @param raspKeyId If set, the response also carries an mdvm_rasp_challenge under this key.
+     */
+    suspend fun challenge(raspKeyId: String?): MdvmApiResult<MdvmChallengeResponse>
 
     /**
      * Access to [SigningMdvmApi] endpoints.
@@ -168,9 +173,9 @@ internal class MdvmApiClientImpl(
 ) :
     MdvmApiClient
 {
-    override suspend fun challenge(): MdvmApiResult<MdvmChallengeResponse> {
+    override suspend fun challenge(raspKeyId: String?): MdvmApiResult<MdvmChallengeResponse> {
         // "X-Auth-Token" header is implicitly added by baseHttpClient's HeaderInterceptor
-        val response = api.challenge()
+        val response = api.challenge(MdvmChallengeRequest(wi_rasp_symk_kid = raspKeyId))
         return response.toMdvmApiResult()
     }
 

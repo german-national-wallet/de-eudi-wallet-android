@@ -24,6 +24,7 @@ import eu.europa.ec.eudi.wallet.document.metadata.IssuerMetadata
 import eu.europa.ec.eudi.wallet.registration.RegistrationCertificateResult
 import eu.europa.ec.eudi.iso18013.transfer.response.WrpRegistrationInfo
 import org.sprind.wallet.corelogic.model.LocalizedTextDomain
+import org.sprind.wallet.corelogic.model.authenticRegistration
 import org.sprind.wallet.corelogic.model.toDomain
 import java.util.UUID
 
@@ -76,16 +77,18 @@ fun relyingParty(
 
 /**
  * The issuer as its registration certificate describes it, when that validated, otherwise as the
- * first issued credential's metadata names it.
+ * first issued credential's metadata names it. Unlike a verifier's, an issuer's certificate that
+ * lacks only an entitlement still names it (see [authenticRegistration]): the issuance went ahead,
+ * so the log records who issued.
  */
 fun issuer(
     credentials: List<Document>,
     registration: RegistrationCertificateResult? = null,
 ): InteractingParty {
     val metadata = credentials.firstNotNullOfOrNull { it.issuerMetadata }
-    val certificate = registration.verifiedCertificate()
+    val certificate = registration.authenticRegistration()
     return InteractingParty(
-        name = metadata?.issuerDisplay?.firstOrNull()?.name ?: certificate?.name ?: certificate?.legalName,
+        name = certificate?.name ?: certificate?.legalName ?: metadata?.issuerDisplay?.firstOrNull()?.name,
         isTrusted = true,
         privacyPolicyUri = certificate?.privacyPolicyUri,
         supportUri = certificate?.supportUri,

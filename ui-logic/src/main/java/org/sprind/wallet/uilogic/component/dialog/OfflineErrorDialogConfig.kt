@@ -36,7 +36,7 @@ fun offlineErrorDialogConfig(
     bodyTextRes = R.string.global_no_internet_error_paragraph,
     primaryButtonTextRes = R.string.global_no_internet_error_prim_button,
     onPrimaryButtonClick = onRetry,
-    secondaryButtonTextRes = R.string.global_no_internet_error_sec_button,
+    secondaryButtonTextRes = R.string.global_no_internet_error_sec_button_android,
     onSecondaryButtonClick = onOpenSettings,
     tertiaryButtonTextRes = R.string.global_close_button,
     onTertiaryButtonClick = onClose,

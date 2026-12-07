@@ -20,6 +20,7 @@ import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.businesslogic.config.EnvironmentConfig
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedStoreImpl
 import org.sprind.wallet.flags.FeatureFlagManager
 import org.sprind.wallet.flags.FeatureFlagUpdateService
 import org.sprind.wallet.flags.models.FeatureFlag
@@ -158,6 +159,20 @@ class AppBlockingControllerTest {
     }
 
     @Test
+    fun `app version reported outdated by MDVM is blocked even when feature flag allows it`() {
+        val controller = controller(
+            appVersion = "2.0.0",
+            minimumAppVersion = "1.0.0",
+            isAppVersionOutdated = true,
+        )
+
+        assertEquals(
+            AppBlockingState.MinimumAppVersion,
+            controller.blockingState(allRules),
+        )
+    }
+
+    @Test
     fun `invalid minimum app version is ignored`() {
         val controller = controller(
             appVersion = "1.0.0",
@@ -188,6 +203,7 @@ class AppBlockingControllerTest {
         minimumAppVersion: String = "0.0.0",
         shouldShowBlockingScreen: Boolean = false,
         isRevoked: Boolean = false,
+        isAppVersionOutdated: Boolean = false,
         updateService: FakeFeatureFlagUpdateService = FakeFeatureFlagUpdateService(),
         featureFlagManager: FakeFeatureFlagManager = FakeFeatureFlagManager(minimumAppVersion),
     ) = AppBlockingControllerImpl(
@@ -196,6 +212,7 @@ class AppBlockingControllerTest {
         featureFlagUpdateService = updateService,
         platformAuthenticationProvider = FakePlatformAuthenticationProvider(shouldShowBlockingScreen),
         walletRevokedProvider = WalletRevokedProvider { isRevoked },
+        appVersionOutdatedStore = AppVersionOutdatedStoreImpl().apply { if (isAppVersionOutdated) markOutdated() },
     )
 
     private val allRules = setOf(

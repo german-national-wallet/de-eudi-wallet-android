@@ -61,6 +61,19 @@ class ActivityLogEntriesTest {
         assertNull(party.supervisoryAuthorityUri)
     }
 
+    @Test
+    fun `an issuer whose certificate lacks only the entitlement is still named by it`() {
+        val failed = RegistrationCertificateResult.Failed(
+            reason = RegistrationFailureReason.ENTITLEMENT_MISSING,
+            registration = certificate,
+        )
+
+        val party = issuer(listOf(mock<IssuedDocument>()), failed)
+
+        assertEquals("Stadt Köln", party.name)
+        assertEquals("https://stadt.koeln/datenschutz", party.privacyPolicyUri)
+    }
+
     private fun claim(vararg path: String) = IssuerMetadata.Claim(path = path.toList())
 
     private val metadata = IssuerMetadata(

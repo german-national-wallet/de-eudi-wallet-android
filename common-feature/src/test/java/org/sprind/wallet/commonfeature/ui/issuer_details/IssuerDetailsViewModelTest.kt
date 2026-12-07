@@ -23,7 +23,6 @@ import eu.europa.ec.commonfeature.ui.issuer_details.Event
 import eu.europa.ec.commonfeature.ui.issuer_details.IssuerDetailsViewModel
 import eu.europa.ec.commonfeature.ui.issuer_details.model.IssuerInfo
 import eu.europa.ec.testlogic.base.TestApplication
-import eu.europa.ec.testlogic.extension.expectNoEvents
 import eu.europa.ec.testlogic.extension.runFlowTest
 import eu.europa.ec.testlogic.extension.runTest
 import eu.europa.ec.testlogic.rule.CoroutineTestRule
@@ -42,45 +41,23 @@ class IssuerDetailsViewModelTest {
     val coroutineRule = CoroutineTestRule()
 
     @Test
-    fun `when PrivacyPolicyPressed, then the privacy policy link is opened`() =
-        assertPrivacyPolicyOpens(privacyPolicy = PRIVACY_POLICY_URL)
-
-    @Test
-    fun `when PrivacyPolicyPressed with a link without scheme, then it is opened over https`() =
-        assertPrivacyPolicyOpens(
-            privacyPolicy = PRIVACY_POLICY_WITHOUT_SCHEME,
+    fun `when SupportPressed, then the support link is opened`() = coroutineRule.runTest {
+        val subject = IssuerDetailsViewModel(
+            issuerInfo = IssuerInfo(
+                issuerName = "University XY",
+                documentType = DocumentType.EAA,
+                supportUri = SUPPORT_URL,
+            )
         )
 
-    @Test
-    fun `when PrivacyPolicyPressed without a privacy policy, then nothing is opened`() =
-        coroutineRule.runTest {
-            val subject = createViewModel(privacyPolicy = " ")
-
-            subject.setEvent(Event.PrivacyPolicyPressed)
-
-            subject.effect.expectNoEvents()
-        }
-
-    private fun assertPrivacyPolicyOpens(privacyPolicy: String) = coroutineRule.runTest {
-        val subject = createViewModel(privacyPolicy = privacyPolicy)
-
-        subject.setEvent(Event.PrivacyPolicyPressed)
+        subject.setEvent(Event.SupportPressed)
 
         subject.effect.runFlowTest {
-            assertEquals(Effect.Navigation.OpenLink(PRIVACY_POLICY_URL.toUri()), awaitItem())
+            assertEquals(Effect.Navigation.OpenLink(SUPPORT_URL.toUri()), awaitItem())
         }
     }
 
-    private fun createViewModel(privacyPolicy: String) = IssuerDetailsViewModel(
-        issuerInfo = IssuerInfo(
-            issuerName = "University XY",
-            documentType = DocumentType.EAA,
-            privacyPolicy = privacyPolicy,
-        )
-    )
-
     private companion object {
-        const val PRIVACY_POLICY_WITHOUT_SCHEME = "university-xy.de/privacy"
-        const val PRIVACY_POLICY_URL = "https://$PRIVACY_POLICY_WITHOUT_SCHEME"
+        const val SUPPORT_URL = "https://university-xy.de/contact"
     }
 }

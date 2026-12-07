@@ -22,6 +22,7 @@ import eu.europa.ec.businesslogic.controller.log.LogController
 import eu.europa.ec.corelogic.controller.DeleteAllDocumentsPartialState
 import eu.europa.ec.corelogic.controller.WalletCoreDocumentsController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.withContext
 import org.sprind.wallet.authenticationlogic.controller.mdvm.MdvmKeyManager
@@ -46,7 +47,12 @@ import org.sprind.wallet.corelogic.activity.ActivityLogRepository
  */
 interface WalletRevocationHandler {
 
-    /** Locks the wallet: flag, then notification, then selective wipe. Idempotent. */
+    /**
+     * Locks the wallet: flag, then notification, then selective wipe. Idempotent.
+     *
+     * Once started it runs to the end even if the caller is cancelled: callers run in screen
+     * scopes that the lock itself may tear down.
+     */
     suspend fun lockWallet()
 
     /**
@@ -77,7 +83,7 @@ class WalletRevocationHandlerImpl(
     private val logController: LogController,
 ) : WalletRevocationHandler {
 
-    override suspend fun lockWallet() = withContext(Dispatchers.IO) {
+    override suspend fun lockWallet() = withContext(Dispatchers.IO + NonCancellable) {
         if (store.isRevoked()) {
             logController.d(TAG) { "Wallet already locked; ignoring repeated lock request" }
             return@withContext

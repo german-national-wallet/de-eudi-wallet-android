@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -85,7 +86,7 @@ import kotlinx.coroutines.launch
 import org.sprind.wallet.uilogic.component.ContentIllustrationPlacement
 import org.sprind.wallet.uilogic.component.ContentTemplateBody
 import org.sprind.wallet.uilogic.component.ContentTemplateConfig
-import org.sprind.wallet.uilogic.component.WrapVideoAnimation
+import org.sprind.wallet.uilogic.component.WrapLottieAnimation
 
 private val ONBOARDING_BOTTOM_SHEET_HEIGHT = 396.dp
 private val ONBOARDING_BUTTON_HORIZONTAL_PADDING = 14.dp
@@ -190,13 +191,17 @@ private fun OnboardingRouteScreen(
         Box(
             modifier = Modifier.fillMaxSize(),
         ) {
-            // TODO: Revisit WrapLottieAnimation once the animation issues
-            //  are resolved, then switch back from video playback if appropriate.
-            WrapVideoAnimation(
-                video = model.animationRes,
+            // Keep every animation still during the drag and pager settling animation.
+            val isPlaying = isAnimationPlaying && isCurrentPage && !isPagerScrolling
+            WrapLottieAnimation(
+                animation = model.animationRes,
+                modifier = Modifier.fillMaxSize(),
+                isPlaying = isPlaying,
+                restartOnPlay = false,
+                contentScale = ContentScale.FillWidth,
+                alignment = Alignment.TopCenter,
                 placeholder = model.placeholderRes,
-                // Keep every animation still during the drag and pager settling animation.
-                isPlaying = isAnimationPlaying && isCurrentPage && !isPagerScrolling,
+                forceHardwareRendering = true,
             )
 
             onBack?.let { back ->
@@ -407,7 +412,7 @@ private fun OnboardingPageScreenPreview() {
                 OnboardingPageModel(
                     titleRes = R.string.app_onboarding_onboarding_1_title,
                     bodyRes = R.string.app_onboarding_onboarding_1_paragraph,
-                    animationRes = R.raw.onboarding_1_video,
+                    animationRes = R.raw.onboarding_1_animation,
                     placeholderRes = R.drawable.onboarding_1_placeholder,
                     primaryButtonTextRes = R.string.app_onboarding_onboarding_1_prim_button,
                     secondaryButtonTextRes = R.string.app_onboarding_onboarding_1_tertiary_button,

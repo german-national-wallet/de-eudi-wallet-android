@@ -26,6 +26,7 @@ import eu.europa.ec.businesslogic.config.ConfigLogic
 import org.sprind.wallet.businesslogic.config.EidCardType
 import eu.europa.ec.businesslogic.config.EnvironmentConfig
 import org.sprind.wallet.businesslogic.config.UserRuntimeConfig
+import org.sprind.wallet.businesslogic.config.HelpLinks
 import org.sprind.wallet.businesslogic.config.LocalizedUrl
 import org.sprind.wallet.businesslogic.config.SettingsLinks
 import eu.europa.ec.businesslogic.controller.log.LogController
@@ -51,6 +52,7 @@ import org.sprind.wallet.cardreaderfeature.domain.CardReaderRoute
 import org.sprind.wallet.cardreaderfeature.domain.CardScanStatus
 import org.sprind.wallet.corelogic.eid.AuthOutcome
 import org.sprind.wallet.corelogic.eid.CardInfo
+import org.sprind.wallet.corelogic.eid.EidCertificate
 import org.sprind.wallet.corelogic.eid.EidEngine
 import org.sprind.wallet.corelogic.eid.EidEngineImpl
 import org.sprind.wallet.corelogic.eid.EidResult
@@ -177,6 +179,7 @@ class ReadCardViewModelTest {
         whenever(configLogic.environmentConfig).thenReturn(environmentConfig)
         whenever(environmentConfig.pidIssuerURL).thenReturn("https://demo.pid-provider.bundesdruckerei.de")
         whenever(configLogic.settingsLinks).thenReturn(SettingsLinks(pidPrivacyPolicy = PID_PRIVACY_POLICY))
+        whenever(configLogic.helpLinks).thenReturn(HELP_LINKS)
         whenever(resourceProvider.getLocale()).thenReturn(Locale.ENGLISH)
         whenever(userRuntimeConfig.eidCardType).thenReturn(EidCardType.PHYSICAL)
 
@@ -317,6 +320,79 @@ class ReadCardViewModelTest {
             assertEquals("info", bottomSheetTitle)
         }
     }
+
+    @Test
+    fun `when the rights come with the certificate, then the consent shows what the provider reads and who it is`() =
+        coroutineRule.runTest {
+            assertNull(viewModel.viewState.value.eidConsent)
+
+            viewModel.requestRights()
+
+            assertEquals(1, sent("GET_CERTIFICATE"))
+            with(checkNotNull(viewModel.viewState.value.eidConsent)) {
+                assertEquals(listOf(R.string.pid_issuance_data_consent_label_name), attributeLabels)
+                assertEquals(EID_CERTIFICATE, certificate)
+            }
+            // Shown only: the user has not consented yet.
+            assertEquals(0, sent("ACCEPT"))
+        }
+
+    @Test
+    fun `when the issuer is tapped on the consent, then its details come from the provider's certificate`() =
+        coroutineRule.runTest {
+            viewModel.requestRights()
+            viewModel.setEvent(Event.Consent)
+
+            viewModel.setEvent(Event.OnIssuerInformationClick)
+
+            viewModel.effect.runFlowTest {
+                val details = (awaitItem() as Effect.Navigation.NavigateToIssuerDetails).details
+                assertEquals(EID_CERTIFICATE.subjectName, details.issuerName)
+                with(checkNotNull(details.eidCertificate)) {
+                    assertEquals(EID_CERTIFICATE.issuerName, issuerName)
+                    assertEquals(EID_CERTIFICATE.subjectUrl, subjectUrl)
+                    assertEquals(EID_CERTIFICATE.termsOfUsage, termsOfUsage)
+                    assertEquals(EID_CERTIFICATE.validUntil.toEpochMilli(), validUntilEpochMillis)
+                }
+                assertNull(details.imageRes)
+            }
+        }
+
+    @Test
+    fun `when the consent is opened before the rights come, then it waits for them`() = coroutineRule.runTest {
+        viewModel.setEvent(Event.Init)
+        viewModel.setEvent(Event.Consent)
+
+        with(viewModel.viewState.value) {
+            assertEquals(CardReaderRoute.CONSENT, currentRoute)
+            assertNull(eidConsent)
+            assertTrue(isLoading)
+        }
+
+        sdkSends(ACCESS_RIGHTS)
+
+        with(viewModel.viewState.value) {
+            assertNotNull(eidConsent)
+            assertFalse(isLoading)
+        }
+    }
+
+    @Test
+    fun `when the issuance starts over, then the previous run's consent is not shown for the new one`() =
+        runTest {
+            startIssuance()
+            sdkSends(ACCESS_RIGHTS)
+            assertNotNull(viewModel.viewState.value.eidConsent)
+            viewModel.goToNfcPromptForEidPin()
+            sdkSends(SdkSignal.BadState("SET_PIN"))
+            sdkSends(NO_WORKFLOW_RUNNING)
+
+            requireNotNull(viewModel.viewState.value.errorDialog).onPrimaryButtonClick()
+
+            assertNull(viewModel.viewState.value.eidConsent)
+            sdkSends(ACCESS_RIGHTS)
+            assertNotNull(viewModel.viewState.value.eidConsent)
+        }
 
     @Test
     fun `when consent accepted while nfc is off, then the pin entry is still shown`() = coroutineRule.runTest {
@@ -978,6 +1054,29 @@ class ReadCardViewModelTest {
     }
 
     @Test
+    fun `when OnNoCardButtonClick event, then shows the no card dead end instead of closing`() = runTest {
+        viewModel.setEvent(Event.Init)
+
+        viewModel.setEvent(Event.OnNoCardButtonClick)
+
+        assertEquals(CardReaderRoute.NO_CARD_INFO, viewModel.viewState.value.currentRoute)
+        assertEquals(
+            CardReaderRoute.ONBOARDING_CARD,
+            viewModel.viewState.value.returnTarget?.route,
+        )
+    }
+
+    @Test
+    fun `when back from the no card dead end, then returns to the card question`() = runTest {
+        viewModel.setEvent(Event.Init)
+        viewModel.setEvent(Event.OnNoCardButtonClick)
+
+        viewModel.setEvent(Event.Pop)
+
+        assertEquals(CardReaderRoute.ONBOARDING_CARD, viewModel.viewState.value.currentRoute)
+    }
+
+    @Test
     fun `when OnNoPinLetterButtonClick event, then shows the citizen office dead end`() = runTest {
         viewModel.setEvent(Event.Init)
         viewModel.setEvent(Event.OnContinueClickOnboardingPin)
@@ -1035,37 +1134,69 @@ class ReadCardViewModelTest {
     }
 
     @Test
-    fun `when OnSearchCitizenOfficeButtonClick german locale, then open german link`() = runTest {
-        val expectedUri = Uri.Builder()
-            .scheme("https")
-            .authority("servicesuche.bund.de")
-            .fragment("de")
-            .build()
+    fun `when the office finder is pressed, then names the destination before leaving`() = runTest {
+        val expectedUri = citizenOfficeUri("de")
 
         viewModel.setEvent(Event.OnSearchCitizenOfficeButtonClick(Locale.GERMAN))
 
+        assertEquals(expectedUri, viewModel.viewState.value.pendingRedirect)
+
+        viewModel.setEvent(Event.CitizenOfficeRedirectConfirmed)
+
+        assertNull(viewModel.viewState.value.pendingRedirect)
         viewModel.effect.runFlowTest {
-            val result = awaitItem()
-            assertEquals(Effect.Navigation.OpenLink(expectedUri), result)
+            assertEquals(Effect.Navigation.OpenLink(expectedUri), awaitItem())
         }
     }
 
     @Test
-    fun `when OnSearchCitizenOfficeButtonClick non-german locale, then open english link`() =
-        runTest {
-            val expectedUri = Uri.Builder()
-                .scheme("https")
-                .authority("servicesuche.bund.de")
-                .fragment("en")
-                .build()
+    fun `when the office finder is pressed in a non-german locale, then names the english link`() = runTest {
+        viewModel.setEvent(Event.OnSearchCitizenOfficeButtonClick(Locale.ENGLISH))
 
-            viewModel.setEvent(Event.OnSearchCitizenOfficeButtonClick(Locale.ENGLISH))
+        assertEquals(citizenOfficeUri("en"), viewModel.viewState.value.pendingRedirect)
+    }
 
-            viewModel.effect.runFlowTest {
-                val result = awaitItem()
-                assertEquals(Effect.Navigation.OpenLink(expectedUri), result)
-            }
-        }
+    @Test
+    fun `when the redirect notice is dismissed, then stays on the notice`() = runTest {
+        viewModel.setEvent(Event.Init)
+        viewModel.setEvent(Event.OnNoCardButtonClick)
+        viewModel.setEvent(Event.OnSearchCitizenOfficeButtonClick(Locale.ENGLISH))
+
+        viewModel.setEvent(Event.CitizenOfficeRedirectDismissed)
+
+        assertNull(viewModel.viewState.value.pendingRedirect)
+        assertEquals(CardReaderRoute.NO_CARD_INFO, viewModel.viewState.value.currentRoute)
+        viewModel.effect.runFlowTest { expectNoEvents() }
+    }
+
+    @Test
+    fun `when the flow moves on while the redirect notice is open, then the notice closes`() = runTest {
+        viewModel.setEvent(Event.Init)
+        viewModel.setEvent(Event.OnNoCardButtonClick)
+        viewModel.setEvent(Event.OnSearchCitizenOfficeButtonClick(Locale.ENGLISH))
+
+        viewModel.setEvent(Event.Pop)
+
+        assertEquals(CardReaderRoute.ONBOARDING_CARD, viewModel.viewState.value.currentRoute)
+        assertNull(viewModel.viewState.value.pendingRedirect)
+    }
+
+    @Test
+    fun `when the no card answer is tapped twice, then back still returns to the card question`() = runTest {
+        viewModel.setEvent(Event.Init)
+        viewModel.setEvent(Event.OnNoCardButtonClick)
+        viewModel.setEvent(Event.OnNoCardButtonClick)
+
+        viewModel.setEvent(Event.Pop)
+
+        assertEquals(CardReaderRoute.ONBOARDING_CARD, viewModel.viewState.value.currentRoute)
+    }
+
+    private fun citizenOfficeUri(language: String): Uri = Uri.Builder()
+        .scheme("https")
+        .authority("servicesuche.bund.de")
+        .fragment(language)
+        .build()
 
     @Test
     fun `when IssueDocument event is triggered and interactor returns unknown error, then error dialog should be set in the state`() =
@@ -2823,6 +2954,64 @@ class ReadCardViewModelTest {
 
     private fun runCurrent() = coroutineRule.testScope.testScheduler.runCurrent()
 
+    @Test
+    fun `when the first steps button is clicked, then the sheet closes and the first steps page opens`() = runTest {
+        viewModel.setEvent(Event.BottomSheet.UpdateBottomSheetState(true))
+
+        viewModel.setEvent(Event.OnFirstStepsClick)
+
+        assertFalse(viewModel.viewState.value.isBottomSheetOpen)
+        viewModel.effect.runFlowTest {
+            assertEquals(Effect.Navigation.NavigateToHelp(HELP_LINKS.firstSteps.en), awaitItem())
+        }
+    }
+
+    @Test
+    fun `when the toolbar help is clicked on the card PIN question, then the setup FAQ opens`() = runTest {
+        viewModel.setEvent(Event.Init)
+        viewModel.setEvent(Event.OnContinueClickOnboardingPin)
+        assertEquals(CardReaderRoute.ONBOARDING_PIN, viewModel.viewState.value.currentRoute)
+
+        viewModel.setEvent(Event.OnToolbarHelpClick)
+
+        viewModel.effect.runFlowTest {
+            assertEquals(Effect.Navigation.NavigateToHelp(HELP_LINKS.faqSetup.en), awaitItem())
+        }
+    }
+
+    @Test
+    fun `when the toolbar help is clicked on the issuance consent in german, then the german data protection FAQ opens`() =
+        runTest {
+            whenever(resourceProvider.getLocale()).thenReturn(Locale.GERMANY)
+            viewModel = createViewModel()
+            viewModel.setEvent(Event.Init)
+            coroutineRule.testScope.testScheduler.runCurrent()
+            viewModel.goToNfcPromptForEidPin()
+            viewModel.setEvent(Event.OnStartScanningClick)
+            sdkSends(SdkSignal.AuthSucceeded(redirectUrl = "https://redirect"))
+            viewModel.setEvent(Event.OnScanContinueClick)
+            coroutineRule.testScope.testScheduler.runCurrent()
+            assertEquals(CardReaderRoute.ISSUANCE_CONSENT, viewModel.viewState.value.currentRoute)
+
+            viewModel.setEvent(Event.OnToolbarHelpClick)
+
+            viewModel.effect.runFlowTest {
+                // The scan leaves its own effects queued ahead of the navigation.
+                var effect = awaitItem()
+                while (effect !is Effect.Navigation.NavigateToHelp) effect = awaitItem()
+                assertEquals(Effect.Navigation.NavigateToHelp(HELP_LINKS.faqDataProtectionAndSecurity.de), effect)
+            }
+        }
+
+    @Test
+    fun `when the toolbar help is clicked on a route without a help page, then the help sheet opens`() {
+        viewModel.setEvent(Event.AcceptRightsAndEnterPin)
+
+        viewModel.setEvent(Event.OnToolbarHelpClick)
+
+        assertTrue(viewModel.viewState.value.isBottomSheetOpen)
+    }
+
     private fun sent(command: String): Int = sdk.commands.count { it == command }
 
     private fun sentStartingWith(command: String): Int =
@@ -2833,6 +3022,14 @@ private const val TC_TOKEN_URL = "https://pid.example/tcToken"
 private val PID_PRIVACY_POLICY = LocalizedUrl(
     en = "https://example.org/pid-privacy",
     de = "https://example.org/de/pid-privacy",
+)
+private val HELP_LINKS = HelpLinks(
+    firstSteps = LocalizedUrl(en = "https://example.org/first-steps", de = "https://example.org/de/first-steps"),
+    faqSetup = LocalizedUrl(en = "https://example.org/faq#setup", de = "https://example.org/de/faq#setup"),
+    faqDataProtectionAndSecurity = LocalizedUrl(
+        en = "https://example.org/faq#data-protection",
+        de = "https://example.org/de/faq#data-protection",
+    ),
 )
 private const val PSEUDONYM_KEY = "pseudonym-key"
 private const val UNREPORTED_END_WAIT_MS = 3_000L
@@ -2856,6 +3053,16 @@ private val ACCESS_RIGHTS = SdkSignal.AccessRights(
     required = listOf(AccessRight.FAMILY_NAME),
     effective = listOf(AccessRight.FAMILY_NAME),
     transactionInfo = null,
+)
+
+private val EID_CERTIFICATE = EidCertificate(
+    subjectName = "PID Provider",
+    subjectUrl = "https://pid.example",
+    issuerName = "Document Verifier",
+    issuerUrl = "https://dv.example",
+    termsOfUsage = "Data protection officer",
+    validFrom = java.time.Instant.parse("2026-01-01T00:00:00Z"),
+    validUntil = java.time.Instant.parse("2026-12-31T00:00:00Z"),
 )
 
 /**
@@ -2914,6 +3121,16 @@ private class FakeEidSdkPort : EidSdkPort {
 
     override fun accept() {
         commands += "ACCEPT"
+    }
+
+    // The SDK answers with the certificate, as it does on a real run.
+    override fun requestCertificate() {
+        commands += "GET_CERTIFICATE"
+        emit(SdkSignal.Certificate(EID_CERTIFICATE))
+    }
+
+    override fun setAccessRights(rights: List<AccessRight>) {
+        commands += "SET_ACCESS_RIGHTS"
     }
 
     override fun setPin(pin: UserPin?) {

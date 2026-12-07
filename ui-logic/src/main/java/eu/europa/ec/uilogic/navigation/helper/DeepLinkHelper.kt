@@ -20,13 +20,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.core.net.toUri
 import androidx.core.os.bundleOf
 import androidx.navigation.NavController
 import eu.europa.ec.businesslogic.util.safeLet
 import eu.europa.ec.corelogic.util.CoreActions
 import eu.europa.ec.uilogic.BuildConfig
-import eu.europa.ec.uilogic.container.EudiComponentActivity
 import eu.europa.ec.uilogic.extension.openUrl
 import eu.europa.ec.uilogic.navigation.IssuanceScreens
 import eu.europa.ec.uilogic.navigation.PresentationScreens
@@ -45,47 +43,18 @@ fun <T> generateComposableArguments(arguments: Map<String, T>): String {
     }.toString()
 }
 
-fun generateComposableDeepLinkUri(screen: Screen, arguments: String): Uri =
-    generateComposableDeepLinkUri(screen.screenName, arguments)
-
-fun generateComposableDeepLinkUri(screen: String, arguments: String): Uri =
-    "${BuildConfig.DEEPLINK}/${screen}$arguments".toUri()
-
 fun generateComposableNavigationLink(screen: Screen, arguments: String): String =
     generateComposableNavigationLink(screen.screenName, arguments)
 
 fun generateComposableNavigationLink(screen: String, arguments: String): String =
     "${screen}$arguments"
 
-fun generateNewTaskDeepLink(
-    context: Context,
-    screen: Screen,
-    arguments: String = "",
-    flags: Int = 0
-): Intent =
-    generateNewTaskDeepLink(context, screen.screenName, arguments, flags)
-
-fun generateNewTaskDeepLink(
-    context: Context,
-    screen: String,
-    arguments: String = "",
-    flags: Int = 0
-): Intent =
-    Intent(
-        Intent.ACTION_VIEW,
-        generateComposableDeepLinkUri(screen, arguments),
-        context,
-        EudiComponentActivity::class.java
-    ).apply {
-        addFlags(flags)
-    }
-
 fun hasDeepLink(deepLinkUri: Uri?): DeepLinkAction? {
     return safeLet(
         deepLinkUri,
         deepLinkUri?.scheme
     ) { uri, scheme ->
-        DeepLinkAction(link = uri, type = DeepLinkType.parse(scheme, uri.path))
+        DeepLinkAction(link = uri, type = DeepLinkType.parse(scheme, uri.path, uri.host))
     }
 }
 
@@ -158,6 +127,7 @@ data class DeepLinkAction(val link: Uri, val type: DeepLinkType)
 /**
  * @param schemas the schemes the wallet recognises as this type.
  * @param path the path the wallet recognises as this type, when the scheme alone is not enough.
+ * @param host the host the wallet recognises as this type, when the scheme alone is not enough.
  * @param isAcceptedFromOtherApps whether the wallet acts on a link of this type when another app
  * sends it in. Types default to being ignored on intake: a type is only acted upon once the wallet
  * owns a scheme for it, so [EXTERNAL] - which is what every unrecognised scheme parses to - and
@@ -166,6 +136,7 @@ data class DeepLinkAction(val link: Uri, val type: DeepLinkType)
 enum class DeepLinkType(
     val schemas: List<String>,
     val path: String? = null,
+    val host: String? = null,
     val isAcceptedFromOtherApps: Boolean = false
 ) {
 
@@ -188,6 +159,7 @@ enum class DeepLinkType(
     ISSUANCE(
         schemas = listOf(BuildConfig.ISSUE_AUTHORIZATION_SCHEME),
         path = BuildConfig.ISSUE_AUTHORIZATION_PATH,
+        host = BuildConfig.ISSUE_AUTHORIZATION_HOST,
         isAcceptedFromOtherApps = true
     ),
     EXTERNAL(
@@ -198,7 +170,7 @@ enum class DeepLinkType(
     );
 
     companion object {
-        fun parse(scheme: String, path: String? = null): DeepLinkType = when {
+        fun parse(scheme: String, path: String? = null, host: String? = null): DeepLinkType = when {
 
             OPENID4VP.schemas.contains(scheme) -> {
                 OPENID4VP
@@ -208,7 +180,11 @@ enum class DeepLinkType(
                 CREDENTIAL_OFFER
             }
 
-            ISSUANCE.schemas.contains(scheme) && path == ISSUANCE.path -> {
+            // Intent filters match hosts case-insensitively; a near miss would reach EXTERNAL
+            // and open the browser with the authorization code attached.
+            ISSUANCE.schemas.contains(scheme) &&
+                host?.lowercase() == ISSUANCE.host &&
+                path?.trimEnd('/') == ISSUANCE.path -> {
                 ISSUANCE
             }
 
@@ -220,6 +196,8 @@ enum class DeepLinkType(
 private fun notify(context: Context, action: String, bundle: Bundle? = null) {
     Intent().also { intent ->
         intent.action = action
+        // The resume broadcast carries the authorization code: keep it inside the app.
+        intent.setPackage(context.packageName)
         bundle?.let { intent.putExtras(it) }
         context.sendBroadcast(intent)
     }

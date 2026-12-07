@@ -417,7 +417,7 @@ data class PresentationErrorUiConfig(
                         dialog(
                             titleRes = R.string.global_timeout_too_many_requests_title,
                             bodyRes = if (retryAt != null) {
-                                R.string.global_timeout_too_many_requests_paragraph
+                                R.string.global_timeout_too_many_requests_paragraph_dev
                             } else {
                                 R.string.global_error_paragraph
                             },

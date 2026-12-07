@@ -268,7 +268,7 @@ class MdvmInteractorTest {
     // This test ensures that any changes to the value are carefully considered (not accidental).
     @Test
     fun `The value of DEFAULT_MIN_REMAINING_VALIDITY_TO_REUSE_REGISTRATION has not changed`() {
-        assertEquals(10.minutes, DEFAULT_MIN_REMAINING_VALIDITY_TO_REUSE_REGISTRATION)
+        assertEquals(2.5.minutes, DEFAULT_MIN_REMAINING_VALIDITY_TO_REUSE_REGISTRATION)
     }
 
     // region forceRenewal

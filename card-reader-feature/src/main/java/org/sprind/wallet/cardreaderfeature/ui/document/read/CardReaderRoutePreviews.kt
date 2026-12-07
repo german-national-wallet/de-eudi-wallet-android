@@ -68,6 +68,14 @@ private fun ProgressStepsPreview() {
 
 @ThemeModeWithGermanAndEnglishPreviews
 @Composable
+private fun NoCardInfoPreview() {
+    PreviewCardReaderRoute(
+        state = State().withStep(ReadCardScreenStep.NoCardInfo)
+    )
+}
+
+@ThemeModeWithGermanAndEnglishPreviews
+@Composable
 private fun NoPinLetterInfoPreview() {
     PreviewCardReaderRoute(
         state = State().withStep(ReadCardScreenStep.NoPinLetterInfo)

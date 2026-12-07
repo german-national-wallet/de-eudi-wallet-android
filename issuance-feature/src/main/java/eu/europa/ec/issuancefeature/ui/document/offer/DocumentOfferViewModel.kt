@@ -66,6 +66,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.android.annotation.KoinViewModel
 import org.koin.core.annotation.InjectedParam
+import org.sprind.wallet.commonfeature.ui.issuerdetails.withProvider
 import java.net.URI
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -509,6 +510,7 @@ class DocumentOfferViewModel(
                             ),
                             successTitle = resourceProvider.getString(R.string.eaa_issuance_success_title),
                             autoNavigateAfterMillis = 2_000L,
+                            providerName = resolvedOffer.issuerName,
                         )
                     }
 
@@ -886,6 +888,7 @@ class DocumentOfferViewModel(
                     ),
                     successTitle = resourceProvider.getString(R.string.eaa_issuance_success_title),
                     autoNavigateAfterMillis = 2_000L,
+                    providerName = resolvedOffer.issuerName,
                 )
                 true
             }
@@ -922,6 +925,7 @@ class DocumentOfferViewModel(
         onSuccessNavigation: ConfigNavigation,
         successTitle: String? = null,
         autoNavigateAfterMillis: Long = 0L,
+        providerName: String? = null,
     ) {
         setEffect {
             Effect.Navigation.SwitchScreen(
@@ -935,6 +939,7 @@ class DocumentOfferViewModel(
                                     onSuccessNavigation = onSuccessNavigation,
                                     successTitle = successTitle,
                                     autoNavigateAfterMillis = autoNavigateAfterMillis,
+                                    providerName = providerName,
                                 ),
                                 parser = IssuanceSuccessUiConfig.Parser
                             ).orEmpty()
@@ -1040,7 +1045,11 @@ class DocumentOfferViewModel(
             issuerName = relyingPartyData.name,
             logoUri = relyingPartyData.logo?.toString(),
             documentType = DocumentType.EAA,
-        )
+        ).let { info ->
+            viewState.value.resolvedOffer?.provider
+                ?.let(info::withProvider)
+                ?: info
+        }
 
         setEffect {
             Effect.Navigation.NavigateToIssuerDetails(issuerInfo)

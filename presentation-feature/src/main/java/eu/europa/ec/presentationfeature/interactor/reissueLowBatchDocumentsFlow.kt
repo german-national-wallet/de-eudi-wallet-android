@@ -104,6 +104,11 @@ internal fun reissueLowBatchDocumentsFlow(
 
                     is ReissueDocumentPartialState.Success -> {
                         logController.d(REISSUE_FLOW_LOG_TAG) { "Re-issued ${documentId}" }
+                        walletCorePresentationController.replaceDisclosedDocumentId(
+                            oldId = documentId,
+                            newIds = partialState.documentIds,
+                            logController = logController,
+                        )
                     }
 
                     is ReissueDocumentPartialState.UserAuthRequired -> emit(
@@ -149,6 +154,29 @@ internal fun reissueLowBatchDocumentsFlow(
             }
         }
     }
+
+// Re-issuance stores a new document and deletes the old one; the success screen looks documents up by these ids.
+private fun WalletCorePresentationController.replaceDisclosedDocumentId(
+    oldId: DocumentId,
+    newIds: List<DocumentId>,
+    logController: LogController,
+) {
+    val newId = newIds.singleOrNull()
+    if (newId == null) {
+        logController.w(REISSUE_FLOW_LOG_TAG) {
+            "Re-issuing $oldId returned ${newIds.size} documents instead of one; disclosed id left as is"
+        }
+        return
+    }
+    val documents = disclosedDocuments
+    if (documents == null) {
+        logController.w(REISSUE_FLOW_LOG_TAG) { "No disclosed documents to point at the re-issued $oldId" }
+        return
+    }
+    documents.indices
+        .filter { documents[it].documentId == oldId }
+        .forEach { documents[it] = documents[it].copy(documentId = newId) }
+}
 
 private fun IssuedDocument.isEligibleForReissue(): Boolean =
     toDocumentIdentifier().eligibleForReissue

@@ -58,8 +58,8 @@ enum class NoticeBannerType { NEUTRAL, WARNING, ERROR }
  * The design system's `banner`: a surface with a coloured stripe on its leading edge, a mark and the
  * text, with an optional [title] above it. Announced as one phrase.
  *
- * The mark follows the design's two kinds: an exclamation mark beside a plain text, an info mark
- * beside a titled one.
+ * The mark defaults to the design's two kinds: an exclamation mark beside a plain text, an info mark
+ * beside a titled one. A different [icon] can be passed, but its size still follows the [title].
  */
 @Composable
 fun NoticeBanner(

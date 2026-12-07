@@ -16,29 +16,41 @@
 
 package org.sprind.wallet.analyticslogic.controller
 
+import android.util.Log
+import eu.europa.ec.businesslogic.BuildConfig
 import eu.europa.ec.businesslogic.controller.log.LogController
 import org.sprind.wallet.businesslogic.util.SpanAttributes
 import io.mockk.MockKAnnotations
 import io.mockk.every
 import io.mockk.impl.annotations.RelaxedMockK
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
+import io.mockk.verifyOrder
 import io.opentelemetry.android.OpenTelemetryRum
+import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.logs.LogRecordBuilder
 import io.opentelemetry.api.logs.Logger
+import io.opentelemetry.api.logs.Severity
 import io.opentelemetry.api.trace.Span
 import io.opentelemetry.api.trace.SpanBuilder
 import io.opentelemetry.api.trace.SpanContext
 import io.opentelemetry.api.trace.Tracer
+import io.opentelemetry.context.Context
 import io.opentelemetry.context.Scope
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.sprind.wallet.analyticslogic.interceptor.HttpAttributesKeys
+import org.sprind.wallet.businesslogic.controller.log.RecentLogsBuffer
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import kotlin.time.Clock
 
-private const val LOG_TAG = "TelemetryImpl"
+private const val LOG_TAG = "Telemetry"
 
 class TelemetryImplTest {
 
@@ -68,6 +80,8 @@ class TelemetryImplTest {
 
     private lateinit var controller: Telemetry
 
+    private val recentLogsBuffer = RecentLogsBuffer(Clock.System)
+
     @Before
     fun setUp() {
         MockKAnnotations.init(this)
@@ -87,7 +101,13 @@ class TelemetryImplTest {
         every { mockLogRecordBuilder.setAllAttributes(any()) } returns mockLogRecordBuilder
 
 
-        controller = TelemetryImpl(mockRum, mockLog, mockLogger)
+        every { mockLogRecordBuilder.setTimestamp(any<Long>(), any()) } returns mockLogRecordBuilder
+        every { mockLogRecordBuilder.setSeverity(any()) } returns mockLogRecordBuilder
+        every { mockLogRecordBuilder.setBody(any<String>()) } returns mockLogRecordBuilder
+        every { mockLogRecordBuilder.setAttribute(any<AttributeKey<String>>(), any()) } returns mockLogRecordBuilder
+        every { mockLogRecordBuilder.setContext(any()) } returns mockLogRecordBuilder
+
+        controller = telemetry(BuildConfig.FLAVOR_NAME_DEV)
     }
 
     @Test
@@ -238,6 +258,79 @@ class TelemetryImplTest {
         assertEquals(TRACE_ID_HEX_LENGTH, first.length)
         assertEquals(first, controller.currentTraceId())
     }
+
+    @Test
+    fun `sendRecentLogs emits the buffered records in order with the trace id`() {
+        recentLogsBuffer.append(Log.DEBUG, "First", "loading")
+        recentLogsBuffer.append(Log.ERROR, "Second", "failed")
+        val context = slot<Context>()
+        every { mockLogRecordBuilder.setContext(capture(context)) } returns mockLogRecordBuilder
+
+        controller.sendRecentLogs(ACTIVE_TRACE_ID)
+
+        verifyOrder {
+            mockLogRecordBuilder.setSeverity(Severity.DEBUG)
+            mockLogRecordBuilder.setBody("[First] loading")
+            mockLogRecordBuilder.setSeverity(Severity.ERROR)
+            mockLogRecordBuilder.setBody("[Second] failed")
+        }
+        verify(exactly = 2) {
+            mockLogRecordBuilder.setAttribute(HttpAttributesKeys.TRACE_ID, ACTIVE_TRACE_ID)
+        }
+        verify(exactly = 2) { mockLogRecordBuilder.emit() }
+        assertEquals(ACTIVE_TRACE_ID, Span.fromContext(context.captured).spanContext.traceId)
+    }
+
+    @Test
+    fun `sendRecentLogs sends once per trace id`() {
+        recentLogsBuffer.append(Log.ERROR, "Tag", "failed")
+        assertFalse(controller.hasSentRecentLogs(ACTIVE_TRACE_ID))
+
+        controller.sendRecentLogs(ACTIVE_TRACE_ID)
+        controller.sendRecentLogs(ACTIVE_TRACE_ID)
+
+        assertTrue(controller.hasSentRecentLogs(ACTIVE_TRACE_ID))
+        verify(exactly = 1) { mockLogRecordBuilder.emit() }
+    }
+
+    @Test
+    fun `sendRecentLogs redacts free text on production`() {
+        recentLogsBuffer.append(Log.ERROR, "Tag", "failed at https://issuer.example/credential?code=abc")
+        controller = telemetry(BuildConfig.FLAVOR_NAME_PRODUCTION)
+
+        controller.sendRecentLogs(ACTIVE_TRACE_ID)
+
+        verify { mockLogRecordBuilder.setBody("[Tag] failed at https://issuer.example/REDACTED") }
+    }
+
+    @Test
+    fun `a failed report can be sent again`() {
+        recentLogsBuffer.append(Log.ERROR, "Tag", "failed")
+        every { mockLogRecordBuilder.emit() } throws IllegalStateException("exporter down") andThen Unit
+
+        controller.sendRecentLogs(ACTIVE_TRACE_ID)
+        assertFalse(controller.hasSentRecentLogs(ACTIVE_TRACE_ID))
+
+        controller.sendRecentLogs(ACTIVE_TRACE_ID)
+        assertTrue(controller.hasSentRecentLogs(ACTIVE_TRACE_ID))
+        verify(exactly = 2) { mockLogRecordBuilder.emit() }
+    }
+
+    @Test
+    fun `sendRecentLogs emits nothing when the buffer is empty`() {
+        controller.sendRecentLogs(ACTIVE_TRACE_ID)
+
+        verify(exactly = 0) { mockLogRecordBuilder.emit() }
+    }
+
+    private fun telemetry(flavor: String) = TelemetryImpl(
+        rum = mockRum,
+        logController = mockLog,
+        logger = mockLogger,
+        recentLogsBuffer = recentLogsBuffer,
+        reportExecutor = lazyOf(Executor { it.run() }),
+        flavor = flavor,
+    )
 
     private companion object {
         const val TRACE_ID_HEX_LENGTH = 32

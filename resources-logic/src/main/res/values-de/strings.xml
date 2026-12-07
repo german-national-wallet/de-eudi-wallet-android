@@ -105,8 +105,6 @@
     <string name="content_description_copy">Kopieren</string>
 
     <!-- Document Success -->
-    <string name="document_success_header_description_when_error">Daten erfolgreich gesendet</string>
-    <string name="document_success_relying_party_default_name">@string/generic_default_relying_party_name</string>
     <string name="document_success_collapsed_supporting_text">@string/generic_view_details</string>
     <string name="document_success_issuance_sticky_button_text">Zum d-you Dashboard</string>
 
@@ -131,9 +129,9 @@
     <string name="request_gender_male">male</string>
     <string name="request_gender_female">female</string>
     <string name="request_element_identifier_not_available">Not available</string>
-    <plurals name="request_detail_data_title">
-        <item quantity="one">%1$d von %2$d aus %3$s</item>
-        <item quantity="other">%1$d von %2$d aus %3$s</item>
+    <plurals name="request_detail_values_count">
+        <item quantity="one">%1$d von %2$d Wert</item>
+        <item quantity="other">%1$d von %2$d Werten</item>
     </plurals>
 
     <!-- Dashboard -->
@@ -189,7 +187,7 @@
     <string name="content_description_phone_security_shield">Abbildung eines Handys mit einem Sicherheitsschild.</string>
     <string name="content_description_missing_credential">Abbildung eines Nachweises mit einem Fragezeichen.</string>
     <string name="content_description_missing_pid">Abbildung von Ausweisen mit einem Fragezeichen.</string>
-    <string name="content_description_pid_locked">Abbildung eines Handys mit einem digitalen Ausweis.</string>
+    <string name="content_description_pid_locked">Abbildung eines digitalen Ausweises mit einem Schloss.</string>
     <string name="content_description_card_pin">Digitaler Ausweis mit seinem Code</string>
     <string name="content_description_password_visibility">Passwortsichtbarkeit</string>
     <string name="content_description_blocked">Gesperrt</string>

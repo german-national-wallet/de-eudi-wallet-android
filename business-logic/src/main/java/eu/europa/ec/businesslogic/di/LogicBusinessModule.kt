@@ -48,6 +48,7 @@ import org.sprind.wallet.businesslogic.controller.crypto.CryptoKeyGeneratorImpl
 import org.sprind.wallet.businesslogic.controller.crypto.EcKeyPairController
 import org.sprind.wallet.businesslogic.controller.crypto.EcKeyPairControllerImpl
 import org.sprind.wallet.businesslogic.controller.crypto.KeyStoreInstanceProvider
+import org.sprind.wallet.businesslogic.controller.log.RecentLogsBuffer
 import org.sprind.wallet.businesslogic.controller.session.SessionManager
 import org.sprind.wallet.businesslogic.controller.session.SessionManagerImpl
 import org.sprind.wallet.businesslogic.controller.storage.StorageController
@@ -73,8 +74,14 @@ fun provideDebugConfigOverridesController(
 ): DebugConfigOverridesController = DebugConfigOverridesControllerImpl(prefsController, logController)
 
 @Single
-fun provideLogController(context: Context, logConfig: LogConfig): LogController =
-    LogControllerImpl(context, logConfig)
+fun provideRecentLogsBuffer(clock: Clock): RecentLogsBuffer = RecentLogsBuffer(clock)
+
+@Single
+fun provideLogController(
+    context: Context,
+    logConfig: LogConfig,
+    recentLogsBuffer: RecentLogsBuffer,
+): LogController = LogControllerImpl(context, logConfig, recentLogsBuffer)
 
 @Single
 fun provideEncryptedPrefsController(

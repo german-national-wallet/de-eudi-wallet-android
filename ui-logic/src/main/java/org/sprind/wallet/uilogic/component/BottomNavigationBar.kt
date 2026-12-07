@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
-import androidx.navigation.NavDeepLink
 import androidx.navigation.NavDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
@@ -178,12 +177,10 @@ fun BottomNavigationBar(
  */
 fun NavGraphBuilder.bottomNavigationTabDestination(
     route: String,
-    deepLinks: List<NavDeepLink> = emptyList(),
     content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit,
 ) {
     composable(
         route = route,
-        deepLinks = deepLinks,
         enterTransition = {
             EnterTransition.None.takeIf { initialState.destination.isBottomNavigationTab() }
         },

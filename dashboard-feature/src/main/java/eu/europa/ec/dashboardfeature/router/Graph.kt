@@ -22,9 +22,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
 import androidx.navigation.navArgument
-import androidx.navigation.navDeepLink
 import androidx.navigation.toRoute
-import eu.europa.ec.dashboardfeature.BuildConfig
 import eu.europa.ec.dashboardfeature.ui.dashboard.DashboardScreen
 import org.sprind.wallet.dashboardfeature.ui.activities.ActivitiesScreen
 import org.sprind.wallet.dashboardfeature.ui.activities.ActivityDetailRoute
@@ -48,15 +46,7 @@ fun NavGraphBuilder.featureDashboardGraph(navController: NavController) {
         startDestination = DashboardScreens.Dashboard.screenRoute,
         route = ModuleRoute.DashboardModule.route
     ) {
-        bottomNavigationTabDestination(
-            route = DashboardScreens.Dashboard.screenRoute,
-            deepLinks = listOf(
-                navDeepLink {
-                    uriPattern =
-                        BuildConfig.DEEPLINK + DashboardScreens.Dashboard.screenRoute
-                }
-            ),
-        ) {
+        bottomNavigationTabDestination(route = DashboardScreens.Dashboard.screenRoute) {
 
             DashboardScreen(
                 navHostController = navController,

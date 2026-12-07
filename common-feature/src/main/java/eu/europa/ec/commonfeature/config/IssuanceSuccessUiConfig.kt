@@ -30,6 +30,8 @@ data class IssuanceSuccessUiConfig(
     val onSuccessNavigation: ConfigNavigation,
     val successTitle: String? = null,
     val autoNavigateAfterMillis: Long = 0L,
+    /** The provider as the offer named it, from its registration certificate when it validated. */
+    val providerName: String? = null,
 ) : UiSerializable {
 
     companion object Parser : UiSerializableParser {

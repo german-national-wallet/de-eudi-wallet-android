@@ -31,11 +31,12 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoMoreInteractions
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.sprind.wallet.pushnotificationsfeature.dispatcher.FcmMessageDispatcher
-import org.sprind.wallet.pushnotificationsfeature.interactor.PushNotificationsInteractor
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = android.app.Application::class)
@@ -53,7 +54,6 @@ class WalletFirebaseMessagingServiceTest {
                 module {
                     single { plainPrefsController }
                     single<LogController> { mock(LogController::class.java) }
-                    single<PushNotificationsInteractor> { mock(PushNotificationsInteractor::class.java) }
                     single { dispatcher }
                 }
             )
@@ -79,13 +79,31 @@ class WalletFirebaseMessagingServiceTest {
     }
 
     @Test
-    fun `a new token clears the registered flag in the plain preferences before registering`() {
+    fun `a new token marks a stored registration as expired`() {
+        whenever(plainPrefsController.getLong(FcmRegistrationSync.FCM_REGISTERED_AT_KEY))
+            .thenReturn(1_800_000_000_000L)
+
         service.onNewToken("fcm-token")
 
-        // Committed to disk before the asynchronous registration attempt, so a failed or
-        // interrupted attempt (including a process death right after onNewToken) is always
-        // picked up by FcmRegistrationRecovery on the next resume.
-        verify(plainPrefsController).setBoolSync(WalletFirebaseMessagingService.FCM_TOKEN_REGISTERED_KEY, false)
+        // Committed to disk, so even a process death right after onNewToken leaves the
+        // registration due. Expired rather than cleared: without consent FcmRegistrationSync
+        // must still delete the PNS account.
+        verify(plainPrefsController).setLongSync(
+            FcmRegistrationSync.FCM_REGISTERED_AT_KEY,
+            FcmRegistrationSync.EXPIRED_REGISTRATION,
+        )
+    }
+
+    @Test
+    fun `a new token without a stored registration changes nothing`() {
+        // Explicit: Mockito answers 0L, not null, for a boxed Long.
+        whenever(plainPrefsController.getLong(FcmRegistrationSync.FCM_REGISTERED_AT_KEY))
+            .thenReturn(null)
+
+        service.onNewToken("fcm-token")
+
+        verify(plainPrefsController).getLong(FcmRegistrationSync.FCM_REGISTERED_AT_KEY)
+        verifyNoMoreInteractions(plainPrefsController)
     }
 
     @Test

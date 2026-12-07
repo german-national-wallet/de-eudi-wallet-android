@@ -18,7 +18,9 @@ package org.sprind.wallet.businesslogic.controller.storage
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +62,28 @@ class PlainPrefsControllerTest {
         subject.clear("flag")
 
         assertFalse(subject.getBool("flag", false))
+    }
+
+    @Test
+    fun `missing long returns null`() {
+        assertNull(subject.getLong("missing"))
+    }
+
+    @Test
+    fun `setLong round-trips, including zero`() {
+        subject.setLong("time", 0L)
+        assertEquals(0L, subject.getLong("time"))
+
+        subject.setLong("time", 1_700_000_000_000L)
+        assertEquals(1_700_000_000_000L, subject.getLong("time"))
+    }
+
+    @Test
+    fun `setLongSync is visible to a fresh instance on the same file`() {
+        subject.setLong("time", 42L)
+        subject.setLongSync("time", 0L)
+
+        assertEquals(0L, PlainPrefsControllerImpl(context).getLong("time"))
     }
 
     @Test

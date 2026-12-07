@@ -30,7 +30,6 @@ import eu.europa.ec.authenticationlogic.controller.appattestation.AppAttestation
 import eu.europa.ec.authenticationlogic.controller.appattestation.WalletAttestationGenerationResult
 import eu.europa.ec.authenticationlogic.model.JwtKeyPair
 import eu.europa.ec.authenticationlogic.model.WalletInstanceAttestationSpec
-import eu.europa.ec.corelogic.config.WalletCoreConfig
 import eu.europa.ec.eudi.openid4vci.AuthorizationCode
 import eu.europa.ec.eudi.openid4vci.ClientAuthentication
 import eu.europa.ec.eudi.openid4vci.CredentialConfigurationIdentifier
@@ -40,7 +39,6 @@ import eu.europa.ec.eudi.openid4vci.EncryptionSupportConfig
 import eu.europa.ec.eudi.openid4vci.Issuer
 import eu.europa.ec.eudi.openid4vci.OpenId4VCIConfig
 import eu.europa.ec.eudi.wallet.provider.WalletAttestationKey
-import eu.europa.ec.networklogic.repository.WalletAttestationRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -97,8 +95,6 @@ class WalletCoreAttestationProviderClientAuthenticationTest {
     }
 
     private val provider = WalletCoreAttestationProviderImpl(
-        walletCoreConfig = mockk<WalletCoreConfig>(relaxed = true),
-        walletAttestationRepository = mockk<WalletAttestationRepository>(relaxed = true),
         appAttestationController = appAttestationController,
         ecKeyPairController = ecKeyPairController,
     )

@@ -16,32 +16,29 @@
 
 package org.sprind.wallet.cardreaderfeature.ui.document.read
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import eu.europa.ec.uilogic.component.content.ContentScreen
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.uilogic.component.content.ScreenNavigateAction
 import eu.europa.ec.uilogic.component.utils.SPACING_SMALL
 import org.sprind.wallet.uilogic.component.dialog.ConfirmationDialog
 import org.sprind.wallet.uilogic.component.dialog.ConfirmationDialogConfig
+import org.sprind.wallet.uilogic.component.dialog.RedirectInfoDialog
+import org.sprind.wallet.uilogic.component.dialog.RedirectInfoDialogConfig
 import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.DeclineConfirmationDialog
-import org.sprind.wallet.cardreaderfeature.domain.CardReaderRoute
 import org.sprind.wallet.cardreaderfeature.domain.isNfcPrompt
 import java.util.Locale
 
@@ -49,9 +46,9 @@ import java.util.Locale
  * Renders the card-reader flow as route-specific destinations while keeping a
  * single shared [State] and event sink.
  *
- * The nested NavHost is driven from [State.currentRoute]. Screen-to-screen
- * transitions should be expressed by updating state in the ViewModel rather
- * than navigating directly from child composables.
+ * The content is drawn from [State.currentRoute], like the toolbar and the sticky
+ * bottom, so all three change in the same frame. Screen-to-screen transitions
+ * are expressed by updating state in the ViewModel, which also owns back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,22 +57,7 @@ internal fun CardReaderRouteHost(
     onEventSend: (Event) -> Unit,
 ) {
     val locale: Locale = LocalConfiguration.current.locales[0]
-    val routeNavController = rememberNavController()
-    val currentBackStackEntry by routeNavController.currentBackStackEntryAsState()
     val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    LaunchedEffect(state.currentRoute, currentBackStackEntry?.destination?.route) {
-        val currentDestination = currentBackStackEntry?.destination?.route ?: return@LaunchedEffect
-        val destination = state.currentRoute.navRoute()
-        if (currentDestination == destination) return@LaunchedEffect
-        // The nested host mirrors a single logical instance of each reader
-        // route. Re-entering an existing destination reuses that entry instead
-        // of pushing duplicates onto the child NavHost back stack.
-        if (routeNavController.popBackStack(destination, inclusive = false)) return@LaunchedEffect
-        routeNavController.navigate(destination) {
-            launchSingleTop = true
-        }
-    }
 
     ContentScreen(
         navigatableAction = if (state.isLoading) ScreenNavigateAction.NONE else ScreenNavigateAction.BACKABLE,
@@ -83,7 +65,7 @@ internal fun CardReaderRouteHost(
             CardReaderToolbar(
                 state = state,
                 onBackEvent = { onEventSend(Event.Pop) },
-                onHelpEvent = { onEventSend(Event.BottomSheet.UpdateBottomSheetState(isOpen = true)) },
+                onHelpEvent = { onEventSend(Event.OnToolbarHelpClick) },
                 onCloseEvent = { onEventSend(Event.OnCloseButtonClick) }
             )
         },
@@ -115,24 +97,31 @@ internal fun CardReaderRouteHost(
             RejectIssuanceDialog(onEventSend = onEventSend)
         }
 
-        NavHost(
-            navController = routeNavController,
-            startDestination = state.currentRoute.navRoute(),
+        state.pendingRedirect?.let { target ->
+            RedirectInfoDialog(
+                config = RedirectInfoDialogConfig(
+                    target = target,
+                    onConfirm = { onEventSend(Event.CitizenOfficeRedirectConfirmed) },
+                    onDismiss = { onEventSend(Event.CitizenOfficeRedirectDismissed) },
+                )
+            )
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = paddingValues.calculateTopPadding(), bottom = SPACING_SMALL.dp)
                 .padding(horizontal = paddingValues.calculateStartPadding(LayoutDirection.Ltr))
         ) {
-            CardReaderRoute.entries.forEach { route ->
-                composable(route.navRoute()) {
-                    CardReaderRouteScreen(
-                        route = route,
-                        state = state,
-                        locale = locale,
-                        bottomSheetState = bottomSheetState,
-                        onEventSend = onEventSend
-                    )
-                }
+            // Safe because every route keeps its UI state in [State], not in remember.
+            key(state.currentRoute) {
+                CardReaderRouteScreen(
+                    route = state.currentRoute,
+                    state = state,
+                    locale = locale,
+                    bottomSheetState = bottomSheetState,
+                    onEventSend = onEventSend
+                )
             }
         }
     }
@@ -174,11 +163,3 @@ private fun RejectIssuanceDialog(onEventSend: (Event) -> Unit) {
         onDismiss = { onEventSend(Event.DismissRejectIssuanceDialog) },
     )
 }
-
-/**
- * Builds an internal route string for the nested NavHost.
- *
- * This stays private to the host so external navigation keeps using the shared
- * module-level routes from the main graph.
- */
-internal fun CardReaderRoute.navRoute(): String = "card_reader_route/${name.lowercase()}"

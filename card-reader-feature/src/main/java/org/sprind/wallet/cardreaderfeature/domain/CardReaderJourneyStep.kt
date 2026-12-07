@@ -51,6 +51,7 @@ val CardReaderRoute.journeyStep: IssuanceJourneyStep?
         CardReaderRoute.ONBOARDING_CARD,
         CardReaderRoute.ONBOARDING_PIN,
         CardReaderRoute.PROGRESS_STEPS,
+        CardReaderRoute.NO_CARD_INFO,
         CardReaderRoute.NO_PIN_LETTER_INFO,
         CardReaderRoute.TRANSPORT_PIN_LETTER,
         CardReaderRoute.ENTER_TRANSPORT_PIN,

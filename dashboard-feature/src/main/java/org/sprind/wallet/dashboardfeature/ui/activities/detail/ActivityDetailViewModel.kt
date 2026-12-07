@@ -26,6 +26,7 @@ import org.koin.android.annotation.KoinViewModel
 import org.koin.core.annotation.InjectedParam
 import org.sprind.wallet.dashboardfeature.interactor.ActivityInteractor
 import org.sprind.wallet.dashboardfeature.ui.activities.model.ActivityDetailUi
+import org.sprind.wallet.commonfeature.util.toOpenableLink
 
 data class ActivityDetailState(
     val isLoading: Boolean = true,
@@ -88,15 +89,7 @@ class ActivityDetailViewModel(
     }
 
     private fun openUrl(uri: String) {
-        val target = when (URI_SCHEME.find(uri)?.groupValues?.get(1)?.lowercase()) {
-            null -> "https://$uri"
-            in OPENABLE_SCHEMES -> uri
-            else -> return
-        }
+        val target = uri.toOpenableLink() ?: return
         setEffect { ActivityDetailEffect.OpenUrl(target) }
     }
 }
-
-// A port ("host:8080") is not a scheme.
-private val URI_SCHEME = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):(?!\\d)")
-private val OPENABLE_SCHEMES = setOf("https", "http", "mailto")

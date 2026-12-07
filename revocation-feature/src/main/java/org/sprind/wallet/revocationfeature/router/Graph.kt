@@ -20,9 +20,12 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
+import eu.europa.ec.businesslogic.config.ConfigLogic
+import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import eu.europa.ec.uilogic.navigation.ModuleRoute
 import eu.europa.ec.uilogic.navigation.RevocationScreens
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import org.sprind.wallet.revocationfeature.ui.RevocationIntroScreen
 import org.sprind.wallet.revocationfeature.ui.RevocationSaveCodeScreen
 import org.sprind.wallet.revocationfeature.ui.keyinfo.RevocationKeyInfoScreen
@@ -34,7 +37,11 @@ fun NavGraphBuilder.featureRevocationGraph(navController: NavController) {
     ) {
         // Intro
         composable(route = RevocationScreens.Intro.screenRoute) {
-            RevocationIntroScreen(navController)
+            RevocationIntroScreen(
+                navController = navController,
+                helpUrl = koinInject<ConfigLogic>().helpLinks.faqDeviceChangeAndLoss
+                    .forLocale(koinInject<ResourceProvider>().getLocale()),
+            )
         }
 
         // Save Code

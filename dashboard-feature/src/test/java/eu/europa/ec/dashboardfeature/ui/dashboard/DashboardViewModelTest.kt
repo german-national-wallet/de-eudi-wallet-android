@@ -34,6 +34,7 @@ import org.sprind.wallet.businesslogic.config.EidCardType
 import org.sprind.wallet.businesslogic.config.LocalizedUrl
 import org.sprind.wallet.businesslogic.config.UserRuntimeConfig
 import org.sprind.wallet.dashboardfeature.ui.dashboard.CredentialCatalogueRoute
+import org.sprind.wallet.uilogic.navigation.HelpPageRoute
 import java.util.Locale
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -93,6 +94,11 @@ class DashboardViewModelTest {
     private val catalogueUrl = LocalizedUrl(
         en = "https://catalogue.example.org/en",
         de = "https://catalogue.example.org/de",
+    )
+
+    private val firstStepsUrl = LocalizedUrl(
+        en = "https://help.example.org/en/first-steps",
+        de = "https://help.example.org/erste-schritte",
     )
 
     @Before
@@ -196,6 +202,34 @@ class DashboardViewModelTest {
 
     //endregion
 
+    //region OpenHelp
+
+    @Test
+    fun `given a German app, when OpenHelp event, then the German first steps page is opened`() =
+        coroutineRule.runTest {
+            whenever(resourceProvider.getLocale()).thenReturn(Locale.GERMANY)
+            whenever(dashboardInteractor.getFirstStepsUrl()).thenReturn(firstStepsUrl)
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.OpenHelp)
+
+                assertEquals(Effect.Navigation.OpenHelp(HelpPageRoute(firstStepsUrl.de)), awaitItem())
+            }
+        }
+
+    @Test
+    fun `given a non-German app, when OpenHelp event, then the English first steps page is opened`() =
+        coroutineRule.runTest {
+            whenever(resourceProvider.getLocale()).thenReturn(Locale.US)
+            whenever(dashboardInteractor.getFirstStepsUrl()).thenReturn(firstStepsUrl)
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.OpenHelp)
+
+                assertEquals(Effect.Navigation.OpenHelp(HelpPageRoute(firstStepsUrl.en)), awaitItem())
+            }
+        }
+
     //region SavedStateHandle → OnInterruptedIssuance
 
     @Test
@@ -282,8 +316,8 @@ class DashboardViewModelTest {
     fun `when IssuePreferredPidDocument resolves successfully, then errorDialog is not set`() =
         coroutineRule.runTest {
             val resolved = setOf<CredentialConfigurationIdentifier>(
-                CredentialConfigurationIdentifier("pid-mso-mdoc_2-beta"),
-                CredentialConfigurationIdentifier("pid-sd-jwt_2-beta"),
+                CredentialConfigurationIdentifier("pid-mso-mdoc_3"),
+                CredentialConfigurationIdentifier("pid-sd-jwt_3"),
             )
             whenever(dashboardInteractor.resolvePreferredPidConfigurations())
                 .thenReturn(

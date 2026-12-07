@@ -102,7 +102,6 @@ fun AppBlockingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 config = ContentHeaderConfig(
                     title = title,
-                    titleTextConfig = TextConfig(MaterialTheme.typography.titleLarge),
                 ),
             )
 

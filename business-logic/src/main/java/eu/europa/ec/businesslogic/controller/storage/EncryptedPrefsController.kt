@@ -190,7 +190,7 @@ class EncryptedPrefsControllerImpl(
     private val cryptoKeyGenerator: CryptoKeyGenerator,
 ) : EncryptedPrefsController {
 
-    private val logTag = javaClass.simpleName
+    private val logTag = "EncryptedPrefsController"
     /**
      * Master key used to encrypt/decrypt shared preferences. TEE-backed and only usable within
      * [MASTER_KEY_AUTH_VALIDITY_SECONDS] of a biometric or device credential authentication, see

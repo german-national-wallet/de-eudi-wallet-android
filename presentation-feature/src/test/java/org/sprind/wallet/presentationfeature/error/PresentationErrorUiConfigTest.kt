@@ -649,7 +649,7 @@ class PresentationErrorUiConfigTest {
         )
 
         assertEquals(R.string.global_timeout_too_many_requests_title, error.titleRes)
-        assertEquals(R.string.global_timeout_too_many_requests_paragraph, error.bodyRes)
+        assertEquals(R.string.global_timeout_too_many_requests_paragraph_dev, error.bodyRes)
         assertEquals(listOf<Any>("10:05"), error.bodyArgs)
         assertEquals(PresentationErrorAction.Kind.DISMISS, error.primaryAction.kind)
         assertEquals(R.string.global_timeout_too_many_requests_prim_button, error.primaryAction.labelRes)

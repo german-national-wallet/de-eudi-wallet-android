@@ -57,6 +57,10 @@ abstract class WalletBackendEnvironmentConfig : EnvironmentConfig() {
     override val reportIssueUrl: String
         get() = "https://eudi-wallet.gov.de"
 
+    // Empty, so the open-source build hides "Contact d-you" instead of opening a dead link.
+    override val supportFormUrl: String
+        get() = ""
+
     override val settingsLinks: SettingsLinks
         get() = SettingsLinks(
             faqAndSupport = LocalizedUrl(en = SUPPORT_URL_EN, de = SUPPORT_URL_DE),
@@ -66,6 +70,20 @@ abstract class WalletBackendEnvironmentConfig : EnvironmentConfig() {
             pidPrivacyPolicy = LocalizedUrl(en = PID_PRIVACY_POLICY_URL_EN, de = PID_PRIVACY_POLICY_URL_DE),
             privacyPolicy = LocalizedUrl(en = PRIVACY_POLICY_URL_EN, de = PRIVACY_POLICY_URL_DE),
             termsAndConditions = LocalizedUrl(en = TERMS_OF_USE_URL_EN, de = TERMS_OF_USE_URL_DE),
+        )
+
+    override val helpLinks: HelpLinks
+        get() = HelpLinks(
+            firstSteps = LocalizedUrl(en = FIRST_STEPS_URL_EN, de = FIRST_STEPS_URL_DE),
+            faqSetup = LocalizedUrl(en = "$SUPPORT_URL_EN#setup", de = "$SUPPORT_URL_DE#einrichtung"),
+            faqDeviceChangeAndLoss = LocalizedUrl(
+                en = "$SUPPORT_URL_EN#device-change-loss-and-deletion",
+                de = "$SUPPORT_URL_DE#geraetewechsel-verlust-und-sperrung",
+            ),
+            faqDataProtectionAndSecurity = LocalizedUrl(
+                en = "$SUPPORT_URL_EN#data-protection-and-security",
+                de = "$SUPPORT_URL_DE#datenschutz-und-sicherheit",
+            ),
         )
 
     override val credentialCatalogueUrl: LocalizedUrl
@@ -88,11 +106,14 @@ abstract class WalletBackendEnvironmentConfig : EnvironmentConfig() {
         private const val SUPPORT_URL_EN = "https://d-you.gov.de/en/faq"
         private const val SUPPORT_URL_DE = "https://d-you.gov.de/faq"
 
+        private const val FIRST_STEPS_URL_EN = "https://d-you.gov.de/en/first-steps"
+        private const val FIRST_STEPS_URL_DE = "https://d-you.gov.de/erste-schritte"
+
         private const val ABOUT_URL_EN = "https://d-you.gov.de/en/background"
         private const val ABOUT_URL_DE = "https://d-you.gov.de/hintergrund"
 
-        private const val ACCESSIBILITY_DECLARATION_URL_EN = SettingsLinks.BLANK_PAGE
-        private const val ACCESSIBILITY_DECLARATION_URL_DE = SettingsLinks.BLANK_PAGE
+        private const val ACCESSIBILITY_DECLARATION_URL_EN = "https://d-you.gov.de/en/app-accessibility-statement-android"
+        private const val ACCESSIBILITY_DECLARATION_URL_DE = "https://d-you.gov.de/app-erklaerung-zur-barrierefreiheit-android"
 
         private const val IMPRINT_URL_EN = "https://d-you.gov.de/en/imprint"
         private const val IMPRINT_URL_DE = "https://d-you.gov.de/impressum"

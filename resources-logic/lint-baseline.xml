@@ -223,17 +223,6 @@
 
     <issue
         id="MissingTranslation"
-        message="&quot;eid_scan_explanation_customer_service_number&quot; is not translated in &quot;de&quot; (German)"
-        errorLine1="    &lt;string name=&quot;eid_scan_explanation_customer_service_number&quot;>0800 123456&lt;/string> &lt;!-- TODO update this number -->"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/res/values/strings.xml"
-            line="207"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="MissingTranslation"
         message="&quot;document_details_boolean_item_true_readable_value&quot; is not translated in &quot;de&quot; (German)"
         errorLine1="    &lt;string name=&quot;document_details_boolean_item_true_readable_value&quot;>yes&lt;/string>"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
@@ -1849,4 +1838,136 @@
             column="265"/>
     </issue>
 
+
+    <issue
+        id="TypographyDashes"
+        message="Replace &quot;-&quot; with an &quot;en dash&quot; character (–, &amp;#8211;) ?"
+        errorLine1="    &lt;string name=&quot;pid_issuance_data_consent_text_provider_information&quot;>Authority that checks the service provider’s data protection: The State Commissioner for Data Protection and Freedom of Information Georgstraße 122-124 27570 Bremerhaven +49 421 3612010 or +49 471 5962010 office@datenschutz.bremen.de&lt;/string>"
+        errorLine2="                                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/string_figma.xml"
+            line="1036"
+            column="72"/>
+    </issue>
+
+    <issue
+        id="TypographyDashes"
+        message="Replace &quot;-&quot; with an &quot;en dash&quot; character (–, &amp;#8211;) ?"
+        errorLine1="    &lt;string name=&quot;pid_issuance_data_consent_issuer_paragraph&quot;>Authority that checks the service’s data protection: The State Commissioner for Data Protection and Freedom of Information Georgstraße 122-124 27570 Bremerhaven +49 421 3612010 or +49 471 5962010 office@datenschutz.bremen.de&lt;/string>"
+        errorLine2="                                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/string_figma.xml"
+            line="1047"
+            column="63"/>
+    </issue>
+
+    <issue
+        id="TypographyEllipsis"
+        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
+        errorLine1="    &lt;string name=&quot;eaa_presentation_loading_credential_title&quot;>Anfrage wird vorbereitet...&lt;/string>"
+        errorLine2="                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values-de/string_figma.xml"
+            line="597"
+            column="62"/>
+    </issue>
+
+    <issue
+        id="TypographyEllipsis"
+        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
+        errorLine1="    &lt;string name=&quot;pid_issuance_hsm_loading_title_1&quot;>Das kann einen Moment dauern ...&lt;/string>"
+        errorLine2="                                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values-de/string_figma.xml"
+            line="823"
+            column="53"/>
+    </issue>
+
+    <issue
+        id="TypographyEllipsis"
+        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
+        errorLine1="    &lt;string name=&quot;pid_presentation_loading_credential_title_1&quot;>Bleibe in der Nähe des Empfängergerät...&lt;/string>"
+        errorLine2="                                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values-de/string_figma.xml"
+            line="1246"
+            column="64"/>
+    </issue>
+
+    <issue
+        id="TypographyEllipsis"
+        message="Replace &quot;...&quot; with ellipsis character (…, &amp;#8230;) ?"
+        errorLine1="    &lt;string name=&quot;pid_presentation_loading_credential_title_2&quot;>Anfrage wird vorbereitet...&lt;/string>"
+        errorLine2="                                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values-de/string_figma.xml"
+            line="1247"
+            column="64"/>
+    </issue>
+
+    <issue
+        id="TypographyQuotes"
+        message="Replace apostrophe (&apos;) with typographic apostrophe (’, &amp;#8217;) ?"
+        errorLine1="    &lt;string name=&quot;app_onboarding_onboarding_4_prim_button&quot;>Los geht\&apos;s&lt;/string>"
+        errorLine2="                                                                    ~">
+        <location
+            file="src/main/res/values-de/string_figma.xml"
+            line="245"
+            column="69"/>
+    </issue>
+
+    <issue
+        id="TypographyQuotes"
+        message="Replace apostrophe (&apos;) with typographic apostrophe (’, &amp;#8217;) ?"
+        errorLine1="    &lt;string name=&quot;eid_setup_transport_pin_process_overview_prim_button&quot;>Los geht\&apos;s&lt;/string>"
+        errorLine2="                                                                                 ~">
+        <location
+            file="src/main/res/values-de/string_figma.xml"
+            line="734"
+            column="82"/>
+    </issue>
+
+    <issue
+        id="TypographyQuotes"
+        message="Replace apostrophe (&apos;) with typographic apostrophe (’, &amp;#8217;) ?"
+        errorLine1="    &lt;string name=&quot;pid_inspection_dialog_delete_pid_paragraph&quot;>You\&apos;ll no longer be able to use your Digital ID to identify yourself.&lt;/string>"
+        errorLine2="                                                                  ~">
+        <location
+            file="src/main/res/values/string_figma.xml"
+            line="922"
+            column="67"/>
+    </issue>
+
+    <issue
+        id="TypographyQuotes"
+        message="Replace apostrophe (&apos;) with typographic apostrophe (’, &amp;#8217;) ?"
+        errorLine1="    &lt;string name=&quot;pid_issuance_process_overview_prim_button&quot;>Los geht\&apos;s&lt;/string>"
+        errorLine2="                                                                      ~">
+        <location
+            file="src/main/res/values-de/string_figma.xml"
+            line="1111"
+            column="71"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;characters&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;global_input_characters_a11y&quot;>%1$d of %2$d characters entered&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/string_figma.xml"
+            line="791"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;digits&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;global_input_digit_a11y&quot;>%1$d of %2$d digits entered&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/string_figma.xml"
+            line="792"
+            column="5"/>
+    </issue>
 </issues>

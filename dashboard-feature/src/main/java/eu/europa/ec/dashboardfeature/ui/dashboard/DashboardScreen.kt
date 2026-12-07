@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import eu.europa.ec.corelogic.util.CoreActions
 import eu.europa.ec.resourceslogic.R
+import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.SystemBroadcastReceiver
 import eu.europa.ec.uilogic.component.content.ContentScreen
 import eu.europa.ec.uilogic.component.content.ScreenNavigateAction
@@ -37,7 +38,9 @@ import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPrevi
 import eu.europa.ec.uilogic.component.utils.LifecycleEffect
 import eu.europa.ec.uilogic.component.utils.SPACING_LARGE_72
 import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
+import eu.europa.ec.uilogic.component.wrap.WrapIconButton
 import eu.europa.ec.uilogic.component.wrap.WrapImage
+import eu.europa.ec.uilogic.extension.findActivity
 import eu.europa.ec.uilogic.extension.getPendingDeepLink
 import eu.europa.ec.uilogic.navigation.helper.handleDeepLinkAction
 import kotlinx.coroutines.flow.collect
@@ -102,6 +105,10 @@ fun DashboardScreen(
         state = state,
         onEventSend = { event -> viewModel.setEvent(event) },
         onBottomNavigationTabSelected = navHostController::navigateToBottomNavigationTab,
+        // ContentScreen always registers a BackHandler, so without an onBack the dashboard
+        // silently swallows the back press. As the app's root screen it instead does what the
+        // system does for a root activity: send the task to the background.
+        onBack = { context.findActivity().moveTaskToBack(true) },
     )
 }
 
@@ -131,6 +138,8 @@ private fun handleNavigationEffect(
 
         is Effect.Navigation.OpenCredentialCatalogue -> navController.navigate(navigationEffect.route)
 
+        is Effect.Navigation.OpenHelp -> navController.navigate(navigationEffect.route)
+
         else -> {} // DO Nothing
     }
 }
@@ -140,6 +149,7 @@ fun MainScreen(
     state: State,
     onEventSend: (Event) -> Unit,
     onBottomNavigationTabSelected: (BottomNavigationTab) -> Unit,
+    onBack: () -> Unit,
 ) {
     val listState = rememberLazyListState()
 
@@ -147,6 +157,7 @@ fun MainScreen(
         genericErrorDialogConfig = state.errorDialog,
         isLoading = state.isLoading,
         navigatableAction = ScreenNavigateAction.NONE,
+        onBack = onBack,
         topBar = {
             Box {
                 TopAppBar(
@@ -154,6 +165,12 @@ fun MainScreen(
                         WrapImage(
                             painter = painterResource(R.drawable.d_you_text_mark),
                             contentDescription = stringResource(R.string.global_app_name),
+                        )
+                    },
+                    actions = {
+                        WrapIconButton(
+                            iconData = AppIcons.Help,
+                            onClick = { onEventSend(Event.OpenHelp) },
                         )
                     },
                     colors = TopAppBarDefaults.topAppBarColors()
@@ -252,6 +269,7 @@ private fun MainScreenPreview() {
             ),
             onEventSend = {},
             onBottomNavigationTabSelected = {},
+            onBack = {},
         )
     }
 }

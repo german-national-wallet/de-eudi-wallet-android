@@ -183,7 +183,7 @@ class PresentationRequestInteractorImpl(
     private val logController: LogController,
 ) : PresentationRequestInteractor {
 
-    private val logTag = this::class.java.simpleName
+    private val logTag = "PresentationRequestInteractor"
 
     override val initiatorRoute: String
         get() = walletCorePresentationController.initiatorRoute

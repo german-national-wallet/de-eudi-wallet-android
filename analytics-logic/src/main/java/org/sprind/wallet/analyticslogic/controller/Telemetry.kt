@@ -16,6 +16,8 @@
 
 package org.sprind.wallet.analyticslogic.controller
 
+import android.util.Log
+import eu.europa.ec.businesslogic.BuildConfig
 import eu.europa.ec.businesslogic.controller.log.LogController
 import org.sprind.wallet.businesslogic.util.SpanAttributes
 import io.opentelemetry.android.OpenTelemetryRum
@@ -23,13 +25,22 @@ import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.logs.LogRecordBuilder
 import io.opentelemetry.api.logs.Logger
+import io.opentelemetry.api.logs.Severity
 import io.opentelemetry.api.trace.Span
+import io.opentelemetry.api.trace.SpanContext
 import io.opentelemetry.api.trace.SpanKind
+import io.opentelemetry.api.trace.TraceFlags
+import io.opentelemetry.api.trace.TraceState
 import io.opentelemetry.api.trace.Tracer
 import io.opentelemetry.context.Context
 import io.opentelemetry.context.Scope
+import org.sprind.wallet.businesslogic.controller.log.RecentLogEntry
+import org.sprind.wallet.analyticslogic.interceptor.HttpAttributesKeys
+import org.sprind.wallet.businesslogic.controller.log.RecentLogsBuffer
+import org.sprind.wallet.businesslogic.util.RedactedKeys
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
 
@@ -42,7 +53,6 @@ object TelemetryConstants {
     const val SCOPE_DEFAULT: SpanName = "org.sprind.wallet"
     const val ISSUANCE: SpanName = "Issuance"
     const val PRESENTATION: SpanName = "Presentation"
-
 }
 
 /**
@@ -175,20 +185,34 @@ interface Telemetry {
      * Never `null`, so an error shown to the user can always carry a value to quote to support.
      */
     fun currentTraceId(): String
+
+    /**
+     * Sends the buffered logs of the last minutes as a diagnostic report, after the user agreed
+     * to it on an error dialog, once per [traceId] and off the calling thread. Each record carries
+     * [traceId], which the user can quote to the helpdesk.
+     */
+    fun sendRecentLogs(traceId: String)
+
+    /** Whether a diagnostic report was sent for [traceId], from any dialog. */
+    fun hasSentRecentLogs(traceId: String): Boolean
 }
 
 internal class TelemetryImpl(
     private val rum: OpenTelemetryRum,
     private val logController: LogController,
     private val logger: Logger,
+    private val recentLogsBuffer: RecentLogsBuffer,
+    private val reportExecutor: Lazy<Executor>,
+    private val flavor: String = BuildConfig.FLAVOR,
 ) : Telemetry {
-    private val logTag = javaClass.simpleName
+    private val logTag = "Telemetry"
     private val tracer: Tracer =
         rum.openTelemetry.tracerProvider.get(TelemetryConstants.SCOPE_DEFAULT)
 
     /**
      * Reference to the started (parent) span
      */
+    @Volatile
     private var activeParentSpan: Span? = null
 
     /**
@@ -338,6 +362,68 @@ internal class TelemetryImpl(
     }
 
     override fun currentTraceId(): String = activeTraceId() ?: lastTraceId
+
+    private val reportedTraceIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    override fun hasSentRecentLogs(traceId: String): Boolean = traceId in reportedTraceIds
+
+    override fun sendRecentLogs(traceId: String) {
+        if (!reportedTraceIds.add(traceId)) return
+        val context = reportContext(traceId)
+        reportExecutor.value.execute {
+            // Uncaught, it would end the app right after the error dialog; the user can retry.
+            try {
+                emitRecentLogs(traceId, context)
+            } catch (_: Exception) {
+                reportedTraceIds.remove(traceId)
+                logController.e(logTag) { "Failed to send the diagnostic report" }
+            }
+        }
+    }
+
+    private fun emitRecentLogs(traceId: String, context: Context) {
+        val entries = recentLogsBuffer.snapshot()
+        entries.forEach { entry ->
+            logger.logRecordBuilder()
+                .setTimestamp(entry.timestamp.toEpochMilliseconds(), TimeUnit.MILLISECONDS)
+                .setSeverity(severityOf(entry.priority))
+                .setBody(bodyOf(entry))
+                .setAttribute(HttpAttributesKeys.TRACE_ID, traceId)
+                .setContext(context)
+                .emit()
+        }
+        logController.i(logTag) { "Sent a diagnostic report of ${entries.size} log records" }
+    }
+
+    /**
+     * Puts the records into the trace the user quotes, so they show next to its spans. The span
+     * ID is the parent span's when that trace is still active, otherwise one only for the report.
+     */
+    private fun reportContext(traceId: String): Context {
+        val spanContext = activeParentSpan?.spanContext?.takeIf { it.traceId == traceId }
+            ?: SpanContext.create(
+                traceId,
+                randomHex(SPAN_ID_HEX_LENGTH),
+                TraceFlags.getSampled(),
+                TraceState.getDefault(),
+            )
+        return if (spanContext.isValid) Context.root().with(Span.wrap(spanContext)) else Context.root()
+    }
+
+    private fun bodyOf(entry: RecentLogEntry): String {
+        val message = RedactedKeys.redactedFreeText(entry.message, flavor)
+        return entry.tag?.let { "[$it] $message" } ?: message
+    }
+
+    private fun severityOf(priority: Int): Severity = when (priority) {
+        Log.VERBOSE -> Severity.TRACE
+        Log.DEBUG -> Severity.DEBUG
+        Log.INFO -> Severity.INFO
+        Log.WARN -> Severity.WARN
+        Log.ERROR -> Severity.ERROR
+        Log.ASSERT -> Severity.FATAL
+        else -> Severity.UNDEFINED_SEVERITY_NUMBER
+    }
 
     private fun activeTraceId(): String? = activeParentSpan
         ?.spanContext

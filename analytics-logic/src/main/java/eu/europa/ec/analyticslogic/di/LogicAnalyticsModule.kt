@@ -36,6 +36,8 @@ import org.koin.core.annotation.ComponentScan
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Module
 import org.koin.core.annotation.Single
+import org.sprind.wallet.businesslogic.controller.log.RecentLogsBuffer
+import java.util.concurrent.Executors
 
 /**
  * Attribute key for the service name.
@@ -89,6 +91,7 @@ fun provideAnalyticsController(
     rum: OpenTelemetryRum,
     logController: LogController,
     configLogic: ConfigLogic,
+    recentLogsBuffer: RecentLogsBuffer,
 ): Telemetry {
     val resource = Resource.create(
         Attributes.builder()
@@ -105,5 +108,5 @@ fun provideAnalyticsController(
         .addLogRecordProcessor(BatchLogRecordProcessor.builder(logExporter).build())
         .build()
     val logger: Logger = loggerProvider.get(TelemetryConstants.SCOPE_DEFAULT)
-    return TelemetryImpl(rum, logController, logger)
+    return TelemetryImpl(rum, logController, logger, recentLogsBuffer, lazy { Executors.newSingleThreadExecutor() })
 }

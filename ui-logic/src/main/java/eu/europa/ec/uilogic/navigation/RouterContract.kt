@@ -70,8 +70,6 @@ sealed class PresentationScreens {
             const val TRACE_ID = "traceId"
         }
     }
-
-    data object PresentationSuccess : Screen(name = "PRESENTATION_SUCCESS")
 }
 
 sealed class ProximityScreens {

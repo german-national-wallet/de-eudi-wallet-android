@@ -79,7 +79,7 @@ class LoggingMdvmInteractorTest {
         // result is contained within logged message
         val messageCaptor = argumentCaptor<() -> String>()
         verify(logController).d(
-            eq(subject.javaClass.simpleName),
+            eq("LoggingMdvmInteractor"),
             messageCaptor.capture()
         )
         val message = messageCaptor.singleValue()

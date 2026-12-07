@@ -37,16 +37,20 @@ import org.sprind.wallet.authenticationlogic.crypto.PinKeyFactory
 import org.sprind.wallet.authenticationlogic.provider.MdvmAuthContextProvider
 import org.sprind.wallet.authenticationlogic.provider.RwscaRegistrationsProvider
 import org.sprind.wallet.authenticationlogic.provider.RwscaStorageController
+import org.sprind.wallet.authenticationlogic.provider.WalletRevocationConfirmer
 import org.sprind.wallet.commonfeature.interactor.LoggingMdvmInteractor
 import org.sprind.wallet.commonfeature.interactor.LoggingRwscaInteractor
+import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedStore
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.commonfeature.interactor.MdvmInteractor
 import org.sprind.wallet.commonfeature.interactor.MdvmInteractorImpl
+import org.sprind.wallet.commonfeature.interactor.OutdatedAppVersionHandlingMdvmInteractor
 import org.sprind.wallet.commonfeature.interactor.RevocationHandlingMdvmInteractor
 import org.sprind.wallet.commonfeature.interactor.RwscaInteractor
 import org.sprind.wallet.commonfeature.interactor.RwscaInteractorImpl
 import org.sprind.wallet.commonfeature.provider.MdvmAuthContextProviderImpl
 import org.sprind.wallet.commonfeature.provider.RwscaRegistrationsProviderImpl
+import org.sprind.wallet.commonfeature.provider.WalletRevocationConfirmerImpl
 import kotlin.time.Clock
 
 @Module
@@ -58,23 +62,27 @@ class FeatureCommonModule {
     fun provideMdvmInteractor(
         logController: LogController,
         walletRevocationStore: WalletRevocationStore,
+        appVersionOutdatedStore: AppVersionOutdatedStore,
         mdvmController: MdvmController,
         mdvmRegistrationStorageController: MdvmRegistrationStorageController,
         clock: Clock,
     ): MdvmInteractor {
         // We deliberately don't expose a DI binding for the non-logging delegate because
         // cross-cutting decisions should be centralized in this module. This allows us to
-        // stack decorators (logging, revocation self-lock) without introducing separate
-        // bindings for each layer.
+        // stack decorators (logging, revocation self-lock, outdated app version) without
+        // introducing separate bindings for each layer.
         return LoggingMdvmInteractor(
             logController = logController,
             delegate = RevocationHandlingMdvmInteractor(
                 revocationStore = walletRevocationStore,
                 revocationHandler = { org.koin.mp.KoinPlatform.getKoin().get() },
-                delegate = MdvmInteractorImpl(
-                    mdvmController,
-                    mdvmRegistrationStorageController,
-                    clock,
+                delegate = OutdatedAppVersionHandlingMdvmInteractor(
+                    appVersionOutdatedStore = appVersionOutdatedStore,
+                    delegate = MdvmInteractorImpl(
+                        mdvmController,
+                        mdvmRegistrationStorageController,
+                        clock,
+                    ),
                 ),
             ),
         )
@@ -107,6 +115,18 @@ class FeatureCommonModule {
         mdvmInteractor: MdvmInteractor,
         mdvmKeyManager: MdvmKeyManager,
     ): MdvmAuthContextProvider = MdvmAuthContextProviderImpl(mdvmInteractor, mdvmKeyManager)
+
+    // Single: the instance's lock is what runs concurrent confirmations one at a time.
+    @Single
+    fun provideWalletRevocationConfirmer(
+        mdvmInteractor: MdvmInteractor,
+        walletRevocationStore: WalletRevocationStore,
+        logController: LogController,
+    ): WalletRevocationConfirmer = WalletRevocationConfirmerImpl(
+        mdvmInteractor = mdvmInteractor,
+        walletRevocationStore = walletRevocationStore,
+        logController = logController,
+    )
 
     @Factory
     fun provideBiometricInteractor(

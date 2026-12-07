@@ -3,62 +3,67 @@ package eu.europa.ec.commonfeature.ui.request.views
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import eu.europa.ec.commonfeature.model.DocumentType
-import eu.europa.ec.commonfeature.ui.request.Event
 import eu.europa.ec.commonfeature.ui.request.RequestScreenStep
 import eu.europa.ec.commonfeature.ui.request.State
 import eu.europa.ec.commonfeature.ui.request.model.RequestDocumentClaim
 import eu.europa.ec.commonfeature.ui.request.model.RequestDocumentItemUi
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.resourceslogic.theme.values.ThemeColors
+import eu.europa.ec.resourceslogic.theme.values.ThemeShapes
+import eu.europa.ec.resourceslogic.theme.values.parseCssColor
 import eu.europa.ec.uilogic.component.AppIcons
-import eu.europa.ec.uilogic.component.ListItem
-import eu.europa.ec.uilogic.component.ListItemData
-import eu.europa.ec.uilogic.component.ListItemMainContentData
 import eu.europa.ec.uilogic.component.RelyingPartyData
+import eu.europa.ec.uilogic.component.content.ContentCredentialTopBarBrand
 import eu.europa.ec.uilogic.component.content.ContentHeaderConfig
+import eu.europa.ec.uilogic.component.content.CredentialBrandLogo
 import eu.europa.ec.uilogic.component.preview.PreviewTheme
 import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPreviews
 import eu.europa.ec.uilogic.component.utils.BORDER_STROKE_1
-import eu.europa.ec.uilogic.component.utils.BUTTON_HEIGHT
-import eu.europa.ec.uilogic.component.utils.SPACING_EXTRA_LARGE
 import eu.europa.ec.uilogic.component.utils.SPACING_EXTRA_MEDIUM
 import eu.europa.ec.uilogic.component.utils.SPACING_LARGE
 import eu.europa.ec.uilogic.component.utils.SPACING_LARGE_32
 import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
 import eu.europa.ec.uilogic.component.utils.SPACING_SMALL
-import eu.europa.ec.uilogic.component.utils.WEIGHT_1
-import eu.europa.ec.uilogic.component.wrap.TextConfig
+import eu.europa.ec.uilogic.component.wrap.ButtonConfig
+import eu.europa.ec.uilogic.component.wrap.ButtonType
+import eu.europa.ec.uilogic.component.wrap.WrapButton
 import eu.europa.ec.uilogic.component.wrap.WrapIcon
-import eu.europa.ec.uilogic.component.wrap.WrapIconButton
-import eu.europa.ec.uilogic.component.wrap.WrapText
+import eu.europa.ec.uilogic.component.wrap.WrapModalBottomSheet
 import kotlinx.serialization.json.JsonArray
 import org.multipaz.request.MdocRequestedClaim
+import org.sprind.wallet.uilogic.component.CredentialClaimsCard
+import org.sprind.wallet.uilogic.component.CredentialClaimsHeader
+import org.sprind.wallet.uilogic.component.CredentialClaimsVariant
 
 /**
  * Credentials to present content section
@@ -67,54 +72,84 @@ import org.multipaz.request.MdocRequestedClaim
 fun CredentialDetailsView(
     modifier: Modifier = Modifier,
     state: State,
-    shape: Shape = CardDefaults.shape,
-    elevation: Dp = 0.dp,
-    border: BorderStroke? = BorderStroke(
-        width = BORDER_STROKE_1.dp,
-        color = MaterialTheme.colorScheme.outlineVariant
-    ),
-    onEventSend: (Event) -> Unit,
+    initiallyExpanded: Boolean = false
 ) {
     Column(
-        modifier = modifier.padding(bottom = SPACING_EXTRA_LARGE.dp),
-        verticalArrangement = Arrangement.spacedBy(SPACING_EXTRA_LARGE.dp)
+        modifier = modifier.padding(bottom = SPACING_MEDIUM.dp),
+        verticalArrangement = Arrangement.spacedBy(SPACING_LARGE_32.dp)
     ) {
         val requestDocuments: List<RequestDocumentItemUi?> = state.items.ifEmpty { listOf(null) }
         requestDocuments.forEach { requestDocument ->
-            // claims for the given document. Read off the document row, not its first claim
-            // row: a Credential Query without `claims` (OpenID4VP §6.4.1) leaves the document
-            // with no rows, and falling through to state.claimItems would then render the
-            // *previous* document's claims on this card.
-            val claimItems = requestDocument?.domainPayload?.docClaimsDomain
-                ?: state.claimItems
+            // Keyed by document id so each card owns its details state: opening one leaves
+            // the others alone and the state cannot move to another credential when the list changes.
+            key(requestDocument?.domainPayload?.docId ?: "pid-fallback") {
+                // claims for the given document. Read off the document row, not its first claim
+                // row: a Credential Query without `claims` (OpenID4VP §6.4.1) leaves the document
+                // with no rows, and falling through to state.claimItems would then render the
+                // *previous* document's claims on this card.
+                val claimItems = requestDocument?.domainPayload?.docClaimsDomain
+                    ?: state.claimItems
 
-            val claimItemLabels =  claimItems.map { it.readableName }.distinct()
+                val claimItemLabels = claimItems.map { it.readableName }.distinct()
 
-            CredentialDetailsCard(
-                modifier = Modifier.fillMaxWidth(),
-                data = CredentialDetailsCardData(
-                    claimItems = claimItems,
-                    claimItemLabels = claimItemLabels,
-                    requestedClaimCount = requestDocument?.requestedClaimsCount ?: claimItems.size,
-                    totalClaimCount = requestDocument?.totalClaimsCount ?: claimItems.size,
-                    credentialName = requestDocument?.credentialName()
-                        ?: stringResource(R.string.global_pid_credential_name),
-                    showDataDetails = state.toShowDataDetails,
-                ),
-                style = CredentialDetailsCardStyle(
-                    shape = shape,
-                    elevation = elevation,
-                    border = border,
-                ),
-                onInfoClick = { state.headerConfig.importantInformationAction() },
-                onToggleDataDetails = {
-                    if (state.toShowDataDetails) {
-                        onEventSend(Event.HideDataDetailsButtonPressed)
-                    } else {
-                        onEventSend(Event.ShowDataDetailsButtonPressed)
-                    }
+                var showDataDetails by rememberSaveable { mutableStateOf(initiallyExpanded) }
+
+                val isPid = requestDocument == null ||
+                    requestDocument.domainPayload.documentType == DocumentType.PID
+                val credentialName = requestDocument?.credentialName()
+                    ?: stringResource(R.string.global_pid_credential_name)
+                // As on the credential's detail screen: the PID shows the federal eagle, an EAA its
+                // issuer's name and logo on the issuer's color.
+                val eaa = requestDocument?.domainPayload?.eaaCardData
+                val issuer = if (isPid) {
+                    stringResource(R.string.pid_presentation_data_consent_credential_subline)
+                } else eaa?.name.orEmpty()
+                val brand = if (isPid) {
+                    ContentCredentialTopBarBrand.FederalEagle
+                } else {
+                    ContentCredentialTopBarBrand.Issuer(
+                        logoUri = eaa?.logoUri?.toString(),
+                        issuerColor = parseCssColor(eaa?.backgroundColor, ThemeColors.defaultEaa),
+                    )
                 }
-            )
+
+                CredentialClaimsCard(
+                    name = credentialName,
+                    issuer = issuer,
+                    claimLabels = claimItemLabels,
+                    logo = { CredentialBrandLogo(brand) },
+                    aboveClaims = {
+                        ValuesChip(
+                            modifier = Modifier.padding(
+                                start = VALUES_CHIP_START_PADDING,
+                                top = SPACING_MEDIUM.dp,
+                            ),
+                            requested = requestDocument?.requestedClaimsCount ?: claimItems.size,
+                            total = requestDocument?.totalClaimsCount ?: claimItems.size,
+                        )
+                    },
+                    footer = {
+                        ShowDetailsButton(
+                            modifier = Modifier.padding(
+                                start = SPACING_EXTRA_MEDIUM.dp,
+                                end = SPACING_EXTRA_MEDIUM.dp,
+                                bottom = SPACING_MEDIUM.dp,
+                            ),
+                            onClick = { showDataDetails = true },
+                        )
+                    },
+                )
+
+                if (showDataDetails) {
+                    CredentialDetailsSheet(
+                        name = credentialName,
+                        issuer = issuer,
+                        brand = brand,
+                        claimItems = claimItems,
+                        onDismiss = { showDataDetails = false },
+                    )
+                }
+            }
         }
     }
 }
@@ -130,205 +165,140 @@ private fun RequestDocumentItemUi.credentialName(): String {
     return if (domainPayload.documentType == DocumentType.PID) {
         stringResource(R.string.global_pid_credential_name)
     } else {
-        domainPayload.docName
+        domainPayload.eaaCardData?.description ?: domainPayload.docName
     }
 }
 
-
-private data class CredentialDetailsCardData(
-    val claimItems: List<RequestDocumentClaim>,
-    val claimItemLabels: List<String>,
-    val requestedClaimCount: Int,
-    val totalClaimCount: Int,
-    val credentialName: String,
-    val showDataDetails: Boolean,
-)
-
-private data class CredentialDetailsCardStyle(
-    val shape: Shape,
-    val elevation: Dp,
-    val border: BorderStroke?,
-)
+/** How many of the credential's values the service asks for. */
+@Composable
+private fun ValuesChip(
+    requested: Int,
+    total: Int,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.small)
+            .padding(horizontal = SPACING_EXTRA_MEDIUM.dp, vertical = SPACING_SMALL.dp),
+        text = pluralStringResource(R.plurals.request_detail_values_count, total, requested, total),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+}
 
 @Composable
-private fun CredentialDetailsCard(
+private fun ShowDetailsButton(
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    data: CredentialDetailsCardData,
-    style: CredentialDetailsCardStyle,
-    onInfoClick: () -> Unit,
-    onToggleDataDetails: () -> Unit,
 ) {
-    Box(modifier = modifier) {
-        Surface(
-            modifier = modifier,
-            shape = style.shape,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            shadowElevation = style.elevation,
-            border = style.border,
-        ) {
-            Column(
+    Button(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(SHOW_DETAILS_BUTTON_HEIGHT),
+        shape = CircleShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        ),
+        border = BorderStroke(BORDER_STROKE_1.dp, ThemeColors.tertiaryOutline),
+        contentPadding = PaddingValues(start = SPACING_MEDIUM.dp, end = SPACING_LARGE.dp),
+    ) {
+        WrapIcon(
+            iconData = AppIcons.Visibility,
+            customTint = MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+        Spacer(modifier = Modifier.width(SPACING_SMALL.dp))
+        Text(
+            text = stringResource(R.string.pid_presentation_data_consent_toggle_visible_button),
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+/** The credential with every requested value, opened from "Show details". */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CredentialDetailsSheet(
+    name: String,
+    issuer: String,
+    brand: ContentCredentialTopBarBrand,
+    claimItems: List<RequestDocumentClaim>,
+    onDismiss: () -> Unit,
+) {
+    WrapModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = ThemeShapes.EXTRA_LARGE.dp, topEnd = ThemeShapes.EXTRA_LARGE.dp),
+        dragHandle = {},
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        // Header and close button stay put; only the values scroll once the sheet is full.
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            CredentialClaimsHeader(
+                name = name,
+                issuer = issuer,
+                logo = { CredentialBrandLogo(brand) },
+                variant = CredentialClaimsVariant.SHEET,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ClaimValueList(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = SHEET_CLAIM_HORIZONTAL_PADDING),
+                claimItems = claimItems,
+            )
+            WrapButton(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(
+                        start = SPACING_MEDIUM.dp,
+                        top = SPACING_LARGE.dp,
+                        end = SPACING_MEDIUM.dp,
+                        bottom = SPACING_EXTRA_MEDIUM.dp,
+                    ),
+                buttonConfig = ButtonConfig(type = ButtonType.SECONDARY, onClick = onDismiss),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(BUTTON_HEIGHT.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .background(color = ThemeColors.primaryPid)
-                            .fillMaxWidth()
-                            .height(BUTTON_HEIGHT.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WrapText(
-                            modifier = Modifier
-                                .padding(start = SPACING_MEDIUM.dp),
-                            text = pluralStringResource(
-                                R.plurals.request_detail_data_title,
-                                data.requestedClaimCount,
-                                data.requestedClaimCount,
-                                data.totalClaimCount,
-                                data.credentialName,
-                            ),
-                            textConfig = TextConfig(
-                                style = MaterialTheme.typography.titleMedium,
-                                color = ThemeColors.surfaceBrightest
-                            )
-                        )
-                        WrapIconButton(
-                            modifier = Modifier.minimumInteractiveComponentSize(),
-                            iconData = AppIcons.Info,
-                            enabled = true,
-                            customTint = ThemeColors.onPrimaryPid,
-                            onClick = onInfoClick
-                        )
-                    }
-                    Icon(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd),
-                        painter = painterResource(id = R.drawable.ic_eagle_mini_right),
-                        contentDescription = "Eagle",
-                        tint = ThemeColors.onPrimaryPid.copy(alpha = 0.15f)
-                    )
-                }
-
-                if (data.showDataDetails) {
-                    DataWithDetail(
-                        modifier = Modifier.padding(
-                            top = SPACING_EXTRA_MEDIUM.dp,
-                            bottom = SPACING_LARGE.dp
-                        ),
-                        claimItems = data.claimItems
-                    )
-                } else {
-                    DataWithoutDetail(
-                        modifier = Modifier.padding(
-                            start = SPACING_MEDIUM.dp,
-                            end = SPACING_MEDIUM.dp,
-                            top = SPACING_MEDIUM.dp,
-                            bottom = SPACING_LARGE_32.dp
-                        ),
-                        labels = data.claimItemLabels
-                    )
-                }
+                Text(text = stringResource(R.string.global_close_button))
             }
-        }
-
-        Button(
-            colors = ButtonDefaults.buttonColors()
-                .copy(containerColor = MaterialTheme.colorScheme.onSecondaryContainer),
-            onClick = onToggleDataDetails,
-            modifier = Modifier
-                .height(BUTTON_HEIGHT.dp)
-                .align(Alignment.BottomCenter)
-                .offset(y = SPACING_LARGE.dp)
-        ) {
-
-            val icon = if (data.showDataDetails) AppIcons.VisibilityOff else AppIcons.Visibility
-
-            WrapIcon(
-                iconData = icon,
-                customTint = MaterialTheme.colorScheme.secondaryContainer,
-            )
-
-            val buttonText = if (data.showDataDetails) {
-                stringResource(R.string.pid_presentation_data_consent_toggle_unvisible_button)
-            } else {
-                stringResource(R.string.pid_presentation_data_consent_toggle_visible_button)
-            }
-
-            Spacer(modifier = Modifier.width(SPACING_SMALL.dp))
-
-            WrapText(
-                text = buttonText,
-                textConfig = TextConfig(
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                )
-            )
         }
     }
 }
 
+/** Each requested value under its name, separated by a rule. */
 @Composable
-private fun DataWithDetail(
+private fun ClaimValueList(
     claimItems: List<RequestDocumentClaim>,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.padding(horizontal = SPACING_MEDIUM.dp)
-    ) {
-        claimItems.forEachIndexed { index, requestDocumentClaim ->
-            ListItem(
-                onItemClick = null,
-                item = ListItemData(
-                    itemId = index.toString(),
-                    overlineText = requestDocumentClaim.readableName,
-                    mainContentData = ListItemMainContentData.Text(requestDocumentClaim.labelValue)
-                ),
-            )
-        }
-    }
-}
-
-
-@Composable
-private fun DataWithoutDetail(
-    labels: List<String>,
-    modifier: Modifier = Modifier,
-) {
-    val columnCount = 2
-
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp)
-    ) {
-        labels.chunked(columnCount).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp)
+    Column(modifier = modifier) {
+        claimItems.forEachIndexed { index, claim ->
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.tertiaryContainer)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = SPACING_SMALL.dp),
+                verticalArrangement = Arrangement.spacedBy(SPACING_SMALL.dp),
             ) {
-                rowItems.forEach { label ->
-                    WrapText(
-                        modifier = Modifier.weight(WEIGHT_1),
-                        text = label,
-                        textConfig = TextConfig(
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    )
-                }
-
-                repeat(columnCount - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(WEIGHT_1))
-                }
+                Text(
+                    text = claim.readableName,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ThemeColors.onBackgroundVariant,
+                )
+                Text(
+                    text = claim.labelValue,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
             }
         }
     }
 }
+
+private val VALUES_CHIP_START_PADDING = 12.dp
+private val SHOW_DETAILS_BUTTON_HEIGHT = 40.dp
+private val SHEET_CLAIM_HORIZONTAL_PADDING = 20.dp
 
 /** Placeholder request entry for the previews below; real rows carry the request's own. */
 private val previewRequestedClaim = MdocRequestedClaim(
@@ -400,7 +370,6 @@ private fun CredentialDetailsPreviewWithoutDetail() {
                     )
                 ),
             ),
-            onEventSend = { },
         )
     }
 }
@@ -448,7 +417,6 @@ private fun CredentialDetailsPreviewWithDetail() {
 
         CredentialDetailsView(
             state = State(
-                toShowDataDetails = true,
                 claimItems = claimItems,
                 currentStep = RequestScreenStep.CredentialPreview,
                 headerConfig = ContentHeaderConfig(
@@ -461,7 +429,7 @@ private fun CredentialDetailsPreviewWithDetail() {
                     )
                 ),
             ),
-            onEventSend = { },
+            initiallyExpanded = true
         )
     }
 }

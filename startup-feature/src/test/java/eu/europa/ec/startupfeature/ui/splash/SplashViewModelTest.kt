@@ -82,7 +82,7 @@ class SplashViewModelTest {
         val dialog = initialize()
 
         assertEquals(R.string.global_timeout_too_many_requests_title, dialog.titleRes)
-        assertEquals(R.string.global_timeout_too_many_requests_paragraph, dialog.bodyTextRes)
+        assertEquals(R.string.global_timeout_too_many_requests_paragraph_dev, dialog.bodyTextRes)
 
         dialog.onPrimaryButtonClick()
         advance()

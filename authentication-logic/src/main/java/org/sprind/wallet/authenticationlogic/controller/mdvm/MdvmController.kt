@@ -21,6 +21,9 @@ import com.google.gson.JsonParseException
 import eu.europa.ec.businesslogic.BuildConfig
 import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.businesslogic.controller.log.LogController
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
@@ -38,6 +41,7 @@ import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorType
 import org.sprind.wallet.networklogic.mdvm.model.request.MdvmRegisterRequest
 import org.sprind.wallet.networklogic.mdvm.model.request.MdvmRenewalRequest
 import org.sprind.wallet.networklogic.mdvm.model.response.MdvmChallengeResponse
+import org.sprind.wallet.rasplogic.RaspManager
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
@@ -58,26 +62,47 @@ internal class MdvmControllerImpl(
     private val mdvmKeyManager: MdvmKeyManager,
     private val configLogic: ConfigLogic,
     private val logController: LogController,
+    private val raspManager: RaspManager,
+    // Empty for a build without a RASP key.
+    private val raspKeyId: String,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : MdvmController {
-    private val logTag = javaClass.simpleName
+    private val logTag = "MdvmController"
 
     private data class ChallengeContext(
         val authChallenge: String,
         val challengeNonce: ByteString,
         val skipIntegrityChecks: MdvmSkipIntegrityChecksHeaderValue,
+        val raspKeyId: String?,
+        val raspResponse: String?,
     )
 
     /**
      * Fetches a challenge for the MDVM register/renewal flow.
      */
     private suspend fun prepareChallenge(): MdvmResult<ChallengeContext> {
-        val challengeResponse: MdvmApiResult<MdvmChallengeResponse> = mdvmApiClient.challenge()
+        val requestedRaspKeyId = raspKeyId.ifEmpty { null }
+        val challengeResponse: MdvmApiResult<MdvmChallengeResponse> =
+            mdvmApiClient.challenge(requestedRaspKeyId)
         if (challengeResponse is ApiResult.Failure) {
             return ApiResult.Failure(challengeResponse.error.toMdvmError())
         }
+        val challenge = (challengeResponse as ApiResult.Success).response
         // This is a SignedJWT (serialized to String) with claims "iat" and "nonce".
-        val mdvmAuthChallengeJwt = (challengeResponse as ApiResult.Success).response.mdvm_auth_challenge
+        val mdvmAuthChallengeJwt = challenge.mdvm_auth_challenge
         val challengeNonce = mdvmAuthChallengeJwt.encodeUtf8().sha256()
+        // Without an answer (unprotected build) the response is empty; the backend then accepts it
+        // only if integrity checks are skipped.
+        val raspChallenge = challenge.mdvm_rasp_challenge.takeIf { requestedRaspKeyId != null }
+        val raspResponse = raspChallenge?.let {
+            // The SDK check blocks; callers may be on Main.
+            withContext(ioDispatcher) { raspManager.respond(it) }.orEmpty()
+        }
+        if (requestedRaspKeyId != null && raspResponse == null) {
+            logController.w(logTag) { "No mdvm_rasp_challenge for the requested RASP key id" }
+        } else if (raspResponse?.isEmpty() == true) {
+            logController.w(logTag) { "mdvm_rasp_challenge issued, no RASP answer produced" }
+        }
 
         val skipIntegrityChecks = MdvmSkipIntegrityChecksHeaderValue.fromValue(
             BuildConfig.MDVM_SKIP_INTEGRITY_CHECKS_HEADER_VALUE
@@ -87,6 +112,8 @@ internal class MdvmControllerImpl(
             authChallenge = mdvmAuthChallengeJwt,
             challengeNonce = challengeNonce,
             skipIntegrityChecks = skipIntegrityChecks,
+            raspKeyId = requestedRaspKeyId.takeIf { raspResponse != null },
+            raspResponse = raspResponse,
         ))
     }
 
@@ -135,6 +162,8 @@ internal class MdvmControllerImpl(
                 wi_device_class = getDeviceClass(),
                 wi_android_key_attestation = getWiAndroidKeyAttestation(wiMdvmAuthKeysInfo),
                 pap_playintegrity_attestation = "",
+                wi_rasp_symk_kid = ctx.raspKeyId,
+                wi_rasp_response = ctx.raspResponse,
             ),
             authChallenge = ctx.authChallenge,
             skipIntegrityChecks = ctx.skipIntegrityChecks,
@@ -174,6 +203,8 @@ internal class MdvmControllerImpl(
                     wi_device_class = getDeviceClass(),
                     wi_android_key_attestation = getWiAndroidKeyAttestation(wiMdvmReattestKeysInfo),
                     pap_playintegrity_attestation = "",
+                    wi_rasp_symk_kid = ctx.raspKeyId,
+                    wi_rasp_response = ctx.raspResponse,
                 ),
                 mdvmWiId = mdvmWiId,
                 authChallenge = ctx.authChallenge,

@@ -205,15 +205,17 @@ fun EaaDocumentCard(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
 
-                Spacer(
-                    modifier = Modifier.size(2.dp)
-                )
+                if (data.name.isNotBlank()) {
+                    Spacer(
+                        modifier = Modifier.size(2.dp)
+                    )
 
-                Text(
-                    text = data.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                    Text(
+                        text = data.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
                 Spacer(
                     modifier = Modifier.weight(1f)

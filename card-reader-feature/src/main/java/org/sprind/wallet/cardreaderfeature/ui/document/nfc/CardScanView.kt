@@ -16,7 +16,6 @@
 
 package org.sprind.wallet.cardreaderfeature.ui.document.nfc
 
-import androidx.annotation.RawRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,7 +36,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.uilogic.component.preview.PreviewTheme
 import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPreviews
 import eu.europa.ec.uilogic.component.utils.ELEVATION_8
@@ -131,6 +129,7 @@ fun CardScanView(
             ) {
                 CardScanStatusSheetContent(
                     status = config.status,
+                    antennaPosition = config.antennaPosition,
                     scanReason = config.scanReason,
                     readingProgress = config.readingProgress,
                     onCancelClick = onCancelClick,
@@ -141,14 +140,6 @@ fun CardScanView(
         }
     }
 }
-
-@get:RawRes
-private val NfcAntennaPosition.tappingAnimation: Int
-    get() = when (this) {
-        NfcAntennaPosition.TOP -> R.raw.nfc_tapping_top
-        NfcAntennaPosition.MIDDLE -> R.raw.nfc_tapping_middle
-        NfcAntennaPosition.BOTTOM -> R.raw.nfc_tapping_bottom
-    }
 
 private val SCAN_ANIMATION_SIZE = 264.dp
 

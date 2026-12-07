@@ -33,6 +33,8 @@ import eu.europa.ec.resourceslogic.theme.values.ThemeColors
 import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.TextAndIcon
 import eu.europa.ec.uilogic.component.content.ContentScreen
+import eu.europa.ec.uilogic.component.content.ToolbarAction
+import eu.europa.ec.uilogic.component.content.ToolbarConfig
 import eu.europa.ec.uilogic.component.preview.PreviewTheme
 import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPreviews
 import eu.europa.ec.uilogic.component.utils.SIZE_MEDIUM_LARGE
@@ -50,15 +52,18 @@ import org.sprind.wallet.uilogic.component.ContentIllustrationPlacement
 import org.sprind.wallet.uilogic.component.ContentTemplateBody
 import org.sprind.wallet.uilogic.component.ContentTemplateConfig
 import org.sprind.wallet.uilogic.component.WrapLottieAnimation
+import org.sprind.wallet.uilogic.navigation.HelpPageRoute
 
 
 @Composable
 fun RevocationIntroScreen(
     navController: NavController,
+    helpUrl: String,
 ) {
     Content(
         onNext = { navController.navigate(RevocationScreens.SaveCode.screenRoute) },
-        onBack = { navController.popBackStack() }
+        onBack = { navController.popBackStack() },
+        onHelp = { navController.navigate(HelpPageRoute(helpUrl)) },
     )
 }
 
@@ -66,9 +71,11 @@ fun RevocationIntroScreen(
 private fun Content(
     onNext: () -> Unit,
     onBack: () -> Unit,
+    onHelp: () -> Unit,
 ) {
     ContentScreen(
         onBack = onBack,
+        toolBarConfig = ToolbarConfig(actions = listOf(ToolbarAction(icon = AppIcons.Help, onClick = onHelp))),
         stickyBottom = { padding ->
             WrapButton(
                 buttonConfig = ButtonConfig(
@@ -140,7 +147,8 @@ private fun RevocationIntroPreview() {
     PreviewTheme {
         Content(
             onNext = { },
-            onBack = { }
+            onBack = { },
+            onHelp = { },
         )
     }
 }

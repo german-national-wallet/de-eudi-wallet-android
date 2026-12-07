@@ -100,7 +100,7 @@ internal class CryptoControllerImpl(
     private val logController: LogController,
 ) : CryptoController {
 
-    private val logTag = javaClass.simpleName
+    private val logTag = "CryptoController"
 
     companion object {
         private const val AES_EXTERNAL_TRANSFORMATION = "AES/GCM/NoPadding"

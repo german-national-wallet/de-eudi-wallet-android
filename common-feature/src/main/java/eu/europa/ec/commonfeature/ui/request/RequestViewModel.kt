@@ -7,16 +7,12 @@ import eu.europa.ec.authenticationlogic.jwt.InstantProvider
 import eu.europa.ec.commonfeature.ui.request.model.RequestDocumentClaim
 import eu.europa.ec.commonfeature.ui.request.model.RequestDocumentItemUi
 import eu.europa.ec.corelogic.di.closePresentationScope
+import eu.europa.ec.corelogic.di.currentPresentationScope
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import eu.europa.ec.uilogic.component.content.ContentErrorConfig
 import eu.europa.ec.uilogic.component.content.ContentHeaderConfig
 import eu.europa.ec.uilogic.component.dialog.GenericErrorDialogConfig
-import org.sprind.wallet.businesslogic.model.UserPin
-import org.sprind.wallet.uilogic.component.CodeEntryBuffer
-import org.sprind.wallet.uilogic.component.CodeEntryState
-import org.sprind.wallet.uilogic.component.CodeLength
-import org.sprind.wallet.uilogic.component.cleared
 import eu.europa.ec.uilogic.config.NavigationType
 import eu.europa.ec.uilogic.config.NavigationType.PushRoute
 import eu.europa.ec.uilogic.mvi.MviViewModel
@@ -27,6 +23,11 @@ import eu.europa.ec.uilogic.navigation.DashboardScreens
 import eu.europa.ec.uilogic.serializer.UiSerializer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.sprind.wallet.businesslogic.model.UserPin
+import org.sprind.wallet.uilogic.component.CodeEntryBuffer
+import org.sprind.wallet.uilogic.component.CodeEntryState
+import org.sprind.wallet.uilogic.component.CodeLength
+import org.sprind.wallet.uilogic.component.cleared
 import java.time.Duration
 import java.time.Instant
 
@@ -64,7 +65,6 @@ data class State(
     val serviceProviderUrl: String? = null,
     /** Page (report issue, support or service provider) the user is asked to confirm before leaving the app. */
     val pendingRedirectUrl: String? = null,
-    val toShowDataDetails: Boolean = false,
     val shouldDisplayConfirmCancelDialog: Boolean = false,
     val shouldDisplayCloseConfirmationDialog: Boolean = false,
     val shouldDisplayPidDeletionConfirmDialog: Boolean = false,
@@ -93,9 +93,6 @@ sealed class Event : ViewEvent {
     data object OnPinEntered : Event()
     data object ConfirmPin : Event()
 
-    data object ShowDataDetailsButtonPressed : Event()
-    data object HideDataDetailsButtonPressed : Event()
-
     data object CancelButtonPressed : Event()
 
     data object DismissClickOnCancelConfirmationDialog : Event()
@@ -114,7 +111,11 @@ sealed class Event : ViewEvent {
 
 sealed class Effect : ViewSideEffect {
     sealed class Navigation : Effect() {
-        data class SwitchScreen(val screenRoute: String) : Navigation()
+        /** Navigates to [screenRoute], first popping the back stack up to [popUpRoute] (inclusive) when set. */
+        data class SwitchScreen(
+            val screenRoute: String,
+            val popUpRoute: String? = null,
+        ) : Navigation()
         data object Pop : Navigation()
         data class PopTo(val screenRoute: String) : Navigation()
         data class DeepLink(
@@ -150,10 +151,11 @@ abstract class RequestViewModel(
     MviViewModel<Event, State, Effect>() {
 
     protected var viewModelJob: Job? = null
+
+    protected val presentationScope = currentPresentationScope()
     protected var walletPinBlockEndTimeUtc: String = ""
 
     abstract fun getHeaderConfig(): ContentHeaderConfig
-    abstract fun getNextScreen(): String
     abstract fun doWork()
     abstract fun resetWalletPin()
     abstract suspend fun processRequest(pin: UserPin)
@@ -190,11 +192,10 @@ abstract class RequestViewModel(
     /**
      * Called during [NavigationType.Pop].
      *
-     * Kill presentation scope.
-     *
-     * */
+     * Closes this request's presentation scope, if it is still open.
+     */
     open fun cleanUp() {
-        closePresentationScope()
+        closePresentationScope(presentationScope)
         resetWalletPin()
     }
 
@@ -204,7 +205,7 @@ abstract class RequestViewModel(
      * Use this for explicit user decisions where the current presentation can no longer continue,
      * such as confirming request rejection, leaving for the locked Digital ID screen, or
      * completing PID deletion from the PIN-blocked sheet. Do not call it for intermediate
-     * navigation that preserves the presentation, such as moving to presentation loading/success.
+     * navigation that preserves the presentation, such as moving to presentation loading.
      */
     protected open fun onRequestAbandoned() = Unit
 
@@ -360,9 +361,6 @@ abstract class RequestViewModel(
 
             is Event.BottomSheet.UpdateBottomSheetState -> setState { copy(isBottomSheetOpen = event.isOpen) }
 
-            Event.HideDataDetailsButtonPressed -> setState { copy(toShowDataDetails = false) }
-            Event.ShowDataDetailsButtonPressed -> setState { copy(toShowDataDetails = true) }
-
             Event.CancelButtonPressed -> setState { copy(shouldDisplayConfirmCancelDialog = true) }
 
             Event.ConfirmClickOnCancelConfirmationDialog -> {
@@ -472,7 +470,12 @@ abstract class RequestViewModel(
             }
 
             is NavigationType.PushRoute -> {
-                setEffect { Effect.Navigation.SwitchScreen(navigationType.route) }
+                setEffect {
+                    Effect.Navigation.SwitchScreen(
+                        screenRoute = navigationType.route,
+                        popUpRoute = navigationType.popUpToRoute,
+                    )
+                }
             }
 
             is NavigationType.Deeplink -> {

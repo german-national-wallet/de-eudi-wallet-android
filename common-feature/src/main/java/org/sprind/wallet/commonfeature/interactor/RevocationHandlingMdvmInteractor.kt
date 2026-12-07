@@ -36,9 +36,10 @@ import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorType
  * process stays alive and a blocking screen gates the app until the user resets.
  *
  * A wallet that is already locked never reaches the backend again: every call short-circuits
- * to a synthetic ACCOUNT_REVOKED failure. The nav graph keeps running underneath the blocking
- * overlay, so this guard - not the overlay - is what stops a wiped wallet from silently
- * re-registering as a fresh instance.
+ * to a synthetic ACCOUNT_REVOKED failure. The app stops showing its screens while locked, but
+ * that gate is UI-only: work that runs outside a screen or outlives one can still renew, so this
+ * guard - not the blocking screen - is what stops a wiped wallet from silently re-registering as
+ * a fresh instance.
  *
  * See `docs/architecture-documentation/.../03-data-flows/13-wallet-revocation.md`
  * (Wallet Instance Self-locking), AD-16 / AD-17: the WI must self-lock upon an explicit

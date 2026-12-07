@@ -22,6 +22,8 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import eu.europa.ec.businesslogic.config.LogConfig
 import fr.bipi.treessence.file.FileLoggerTree
+import org.sprind.wallet.businesslogic.controller.log.RecentLogsBuffer
+import org.sprind.wallet.businesslogic.controller.log.RecentLogsTree
 import timber.log.Timber
 import java.io.File
 
@@ -36,7 +38,8 @@ interface LogController {
 
 class LogControllerImpl(
     private val context: Context,
-    logConfig: LogConfig
+    logConfig: LogConfig,
+    recentLogsBuffer: RecentLogsBuffer,
 ) : LogController {
 
     companion object {
@@ -70,6 +73,9 @@ class LogControllerImpl(
             // the debug menu holding the log export is available
             if (logConfig.isLogWriterEnabled) {
                 add(fileLoggerTree)
+            }
+            if (logConfig.isRecentLogsBufferEnabled) {
+                add(RecentLogsTree(recentLogsBuffer))
             }
         }
         Timber.plant(*logTrees.toTypedArray())

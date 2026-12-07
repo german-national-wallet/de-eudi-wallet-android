@@ -45,7 +45,7 @@ class WalletAttestationControllerImpl(
     private val apiClient: WalletApiClient,
     private val logController: LogController,
 ) : WalletAttestationController {
-    private val logTag = javaClass.simpleName
+    private val logTag = "WalletAttestationController"
 
     override suspend fun generateAttestation(
         walletInstanceId: String,

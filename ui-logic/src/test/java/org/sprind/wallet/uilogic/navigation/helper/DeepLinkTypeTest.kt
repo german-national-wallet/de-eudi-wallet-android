@@ -42,24 +42,40 @@ class DeepLinkTypeTest {
     }
 
     @Test
-    fun `given the issuance redirect, when parsed, then only the authorization path is accepted`() {
+    fun `given the issuance redirect, when parsed, then only the authorization path on the app link host is accepted`() {
         val onPath = DeepLinkType.parse(
             BuildConfig.ISSUE_AUTHORIZATION_SCHEME,
-            BuildConfig.ISSUE_AUTHORIZATION_PATH
+            BuildConfig.ISSUE_AUTHORIZATION_PATH,
+            BuildConfig.ISSUE_AUTHORIZATION_HOST
         )
         assertEquals(DeepLinkType.ISSUANCE, onPath)
         assertTrue(onPath.isAcceptedFromOtherApps)
 
-        val onAnotherPath =
-            DeepLinkType.parse(BuildConfig.ISSUE_AUTHORIZATION_SCHEME, "/somewhere-else")
-        assertEquals(DeepLinkType.EXTERNAL, onAnotherPath)
-        assertFalse(onAnotherPath.isAcceptedFromOtherApps)
+        listOf(
+            BuildConfig.ISSUE_AUTHORIZATION_PATH to BuildConfig.ISSUE_AUTHORIZATION_HOST.uppercase(),
+            "${BuildConfig.ISSUE_AUTHORIZATION_PATH}/" to BuildConfig.ISSUE_AUTHORIZATION_HOST,
+        ).forEach { (path, host) ->
+            val type = DeepLinkType.parse(BuildConfig.ISSUE_AUTHORIZATION_SCHEME, path, host)
+            assertEquals(DeepLinkType.ISSUANCE, type, "unexpected type for $host$path")
+        }
+
+        listOf(
+            "/somewhere-else" to BuildConfig.ISSUE_AUTHORIZATION_HOST,
+            BuildConfig.ISSUE_AUTHORIZATION_PATH to "attacker.example.com",
+            BuildConfig.ISSUE_AUTHORIZATION_PATH to null,
+        ).forEach { (path, host) ->
+            val type = DeepLinkType.parse(BuildConfig.ISSUE_AUTHORIZATION_SCHEME, path, host)
+            assertEquals(DeepLinkType.EXTERNAL, type, "unexpected type for $host$path")
+            assertFalse(type.isAcceptedFromOtherApps)
+        }
     }
 
     @Test
-    fun `given the dev flavor, when built, then the issuance redirect matches the iOS scheme`() {
-        if (BuildConfig.FLAVOR != BuildConfig.FLAVOR_NAME_DEV) return
-        assertEquals("org.sprind.wallet.dev:/authorization", BuildConfig.ISSUE_AUTHORIZATION_DEEPLINK)
+    fun `given any flavor, when built, then the issuance redirect is an https link on the app link host`() {
+        assertEquals(
+            "https://${BuildConfig.ISSUE_AUTHORIZATION_HOST}/authorization",
+            BuildConfig.ISSUE_AUTHORIZATION_DEEPLINK
+        )
     }
 
     @Test

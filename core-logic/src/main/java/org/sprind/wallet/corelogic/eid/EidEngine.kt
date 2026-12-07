@@ -59,7 +59,7 @@ class EidEngineImpl(
     private val logController: LogController,
 ) : EidEngine {
 
-    private val logTag = javaClass.simpleName
+    private val logTag = "EidEngine"
 
     private val inputs = Channel<Input>(Channel.UNLIMITED)
 
@@ -98,6 +98,7 @@ class EidEngineImpl(
             }
 
             Input.StartCheckDue -> if (!isReady) failQueued(EidFailure.SDK_START_FAILED)
+            is Input.CertificateCheckDue -> checkCertificate(input.run)
             Input.IdleCheckDue -> disconnectIfIdle()
             is Input.Signal -> onSignal(input.signal)
         }
@@ -326,6 +327,10 @@ class EidEngineImpl(
             RUN_AUTH_COMMAND, RUN_CHANGE_PIN_COMMAND ->
                 fail(run, EidFailure.BAD_STATE_PREFIX + command)
 
+            // Without the certificate the rights cannot be put to the user, so the run cannot go on.
+            GET_CERTIFICATE_COMMAND, SET_ACCESS_RIGHTS_COMMAND ->
+                if (run.phase == Phase.RUNNING) fail(run, EidFailure.BAD_STATE_PREFIX + command)
+
             // An answer refused never reached the card, so the request it was for still stands.
             // Whether the workflow itself is still there is asked of the SDK.
             else -> {
@@ -362,11 +367,9 @@ class EidEngineImpl(
                 }
             }
 
-            is SdkSignal.AccessRights -> offer(run) { submit ->
-                EidRequest.AccessRights(signal.required, signal.effective, signal.transactionInfo) {
-                    submit(null, ACCEPT_COMMAND) { port.accept() }
-                }
-            }
+            is SdkSignal.AccessRights -> onAccessRights(run, signal)
+
+            is SdkSignal.Certificate -> onCertificate(run, signal.certificate)
 
             SdkSignal.AccessRightsMissing -> fail(run, EidFailure.ACCESS_RIGHTS_MISSING)
 
@@ -401,6 +404,55 @@ class EidEngineImpl(
             is SdkSignal.Error -> fail(run, signal.code)
 
             else -> logController.d(logTag) { "Ignored: $signal" }
+        }
+    }
+
+    /**
+     * The rights are offered together with the provider's certificate, which the user is to be shown
+     * before consenting (TR-03124), so the certificate is asked for first. Only the required rights
+     * are read: optional ones the provider asked for are dropped, which the SDK answers with the
+     * rights again. Should they still be there then, the run fails rather than read more than the
+     * user is shown.
+     */
+    private fun onAccessRights(run: Run<*>, signal: SdkSignal.AccessRights) {
+        // The order the SDK lists them in says nothing about which rights are read.
+        if (signal.effective.toSet() != signal.required.toSet()) {
+            if (run.areRightsRestricted) {
+                fail(run, EidFailure.OPTIONAL_RIGHTS_NOT_DROPPED)
+            } else {
+                run.areRightsRestricted = true
+                port.setAccessRights(emptyList())
+            }
+            return
+        }
+        run.pendingRights = signal
+        port.requestCertificate()
+        // A certificate the SDK never sends would otherwise hold the rights back for good.
+        run.certificateCheck?.cancel()
+        run.certificateCheck = scope.launch {
+            delay(CERTIFICATE_CHECK_DELAY)
+            inputs.send(Input.CertificateCheckDue(run))
+        }
+    }
+
+    private fun checkCertificate(run: Run<*>) {
+        if (current === run && run.phase == Phase.RUNNING && run.pendingRights != null) {
+            fail(run, EidFailure.CERTIFICATE_MISSING)
+        }
+    }
+
+    private fun onCertificate(run: Run<*>, certificate: EidCertificate) {
+        val rights = run.pendingRights
+        if (rights == null) {
+            logController.d(logTag) { "Ignored, no rights wait on a certificate" }
+            return
+        }
+        run.pendingRights = null
+        run.certificateCheck?.cancel()
+        offer(run) { submit ->
+            EidRequest.AccessRights(rights.required, rights.effective, rights.transactionInfo, certificate) {
+                submit(null, ACCEPT_COMMAND) { port.accept() }
+            }
         }
     }
 
@@ -543,6 +595,7 @@ class EidEngineImpl(
         ) : Input
 
         class EndCheckDue(val run: Run<*>) : Input
+        class CertificateCheckDue(val run: Run<*>) : Input
         data object StartCheckDue : Input
         data object IdleCheckDue : Input
         class Signal(val signal: SdkSignal) : Input
@@ -573,6 +626,11 @@ class EidEngineImpl(
         var sentCommand: String? = null
         var refusedCommand: String? = null
         var reofferLast: (() -> Unit)? = null
+
+        /** The rights the SDK asked for, until the certificate they are offered with comes. */
+        var pendingRights: SdkSignal.AccessRights? = null
+        var areRightsRestricted = false
+        var certificateCheck: Job? = null
 
         fun takeSentCode(): SentCode? = sentCode.also { sentCode = null }
 
@@ -610,6 +668,8 @@ private const val CANCEL_COMMAND = "CANCEL"
 private const val RUN_AUTH_COMMAND = "RUN_AUTH"
 private const val RUN_CHANGE_PIN_COMMAND = "RUN_CHANGE_PIN"
 private const val ACCEPT_COMMAND = "ACCEPT"
+private const val GET_CERTIFICATE_COMMAND = "GET_CERTIFICATE"
+private const val SET_ACCESS_RIGHTS_COMMAND = "SET_ACCESS_RIGHTS"
 private const val SET_PIN_COMMAND = "SET_PIN"
 private const val SET_CAN_COMMAND = "SET_CAN"
 private const val SET_NEW_PIN_COMMAND = "SET_NEW_PIN"
@@ -618,3 +678,4 @@ private const val SET_CARD_COMMAND = "SET_CARD"
 private val START_CHECK_DELAY = 15.seconds
 private val UNREPORTED_END_CHECK_DELAY = 3.seconds
 private val IDLE_DISCONNECT_DELAY = 10.seconds
+private val CERTIFICATE_CHECK_DELAY = 15.seconds

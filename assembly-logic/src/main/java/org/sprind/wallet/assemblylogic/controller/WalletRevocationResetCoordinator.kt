@@ -18,7 +18,7 @@ package org.sprind.wallet.assemblylogic.controller
 
 import org.sprind.wallet.businesslogic.controller.storage.PlainPrefsController
 import org.sprind.wallet.corelogic.revocation.WalletRevocationHandler
-import org.sprind.wallet.pushnotificationsfeature.service.WalletFirebaseMessagingService
+import org.sprind.wallet.pushnotificationsfeature.service.FcmRegistrationSync
 import org.sprind.wallet.revocationfeature.provider.RevocationStorageProvider
 
 /**
@@ -26,13 +26,13 @@ import org.sprind.wallet.revocationfeature.provider.RevocationStorageProvider
  *
  * Lives in assembly-logic because it composes core-logic (the revocation handler) with
  * revocation-feature (the revocation-code-seen confirmation) and push-notifications-feature
- * (the FCM registration flag), which no logic module can see.
+ * (the time of the FCM registration), which no logic module can see.
  *
  * Both cleanups run inside the handler's before-unlock hook, i.e. strictly before the revoked
  * flag is cleared: clearing the code confirmation makes re-onboarding show the revocation-code
  * flow again (the new wallet instance gets its own one-shot code), and clearing the
- * FCM-registered flag makes the next resume re-register the push token under the new MDVM
- * identity — without it, revocation pushes for the new instance are never delivered.
+ * time of the FCM registration makes the next resume re-register the push token under the new
+ * MDVM identity — without it, revocation pushes for the new instance are never delivered.
  */
 class WalletRevocationResetCoordinator(
     private val walletRevocationHandler: WalletRevocationHandler,
@@ -44,6 +44,7 @@ class WalletRevocationResetCoordinator(
     suspend fun reset(): Boolean =
         walletRevocationHandler.resetAfterRevocation {
             revocationStorageProvider.storeUserConfirmedSavingCode(false)
-            prefsController.clear(WalletFirebaseMessagingService.FCM_TOKEN_REGISTERED_KEY)
+            prefsController.clear(FcmRegistrationSync.FCM_REGISTERED_AT_KEY)
+            prefsController.clear(FcmRegistrationSync.LEGACY_FCM_TOKEN_REGISTERED_KEY)
         }
 }

@@ -44,7 +44,6 @@ import eu.europa.ec.eudi.wallet.provider.SecureAreaWalletKeyManager
 import eu.europa.ec.eudi.wallet.provider.WalletKeyManager
 import eu.europa.ec.networklogic.di.DoNotFollowRedirects
 import eu.europa.ec.networklogic.di.OpenId4VciVp
-import eu.europa.ec.networklogic.repository.WalletAttestationRepository
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +70,7 @@ import org.sprind.wallet.authenticationlogic.controller.rwsca.RwscaController
 import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolder
 import org.sprind.wallet.authenticationlogic.provider.RwscaRegistrationsProvider
 import org.sprind.wallet.businesslogic.config.UserRuntimeConfig
+import org.sprind.wallet.businesslogic.controller.log.RecentLogsBuffer
 import org.sprind.wallet.businesslogic.controller.crypto.EcKeyPairController
 import org.sprind.wallet.corelogic.config.PidConfigurationOverridesProvider
 import org.sprind.wallet.corelogic.eid.AusweisSdkPort
@@ -242,7 +242,14 @@ fun provideWalletCoreConfig(
 @Single
 fun provideWalletCoreLogController(
     logController: LogController,
-): WalletCoreLogController = WalletCoreLogControllerImpl(logController)
+    configLogic: ConfigLogic,
+    recentLogsBuffer: RecentLogsBuffer,
+): WalletCoreLogController = WalletCoreLogControllerImpl(
+    logController = logController,
+    recentLogsBuffer = recentLogsBuffer.takeIf {
+        configLogic.environmentConfig.logConfig.isRecentLogsBufferEnabled
+    },
+)
 
 @Single
 fun provideWalletCoreDocumentsController(
@@ -263,7 +270,7 @@ fun provideWalletCoreDocumentsController(
         resourceProvider,
         eudiWallet,
         walletCoreConfig,
-        configLogic.environmentConfig.pidIssuerURL,
+        { configLogic.environmentConfig.pidIssuerURL },
         authorizationHandler,
         hardwareKeyStorageController,
         appAttestationController = appAttestationController,
@@ -333,14 +340,10 @@ fun provideEudiWallet(
 
 @Single
 fun provideWalletCoreAttestationProvider(
-    walletAttestationRepository: WalletAttestationRepository,
-    walletCoreConfig: WalletCoreConfig,
     appAttestationController: AppAttestationController,
     ecKeyPairController: EcKeyPairController,
 ): WalletCoreAttestationProvider =
     WalletCoreAttestationProviderImpl(
-        walletCoreConfig = walletCoreConfig,
-        walletAttestationRepository = walletAttestationRepository,
         appAttestationController = appAttestationController,
         ecKeyPairController = ecKeyPairController,
     )
@@ -377,8 +380,25 @@ fun getOrCreatePresentationScope(): org.koin.core.scope.Scope =
     KoinPlatform.getKoin().getOrCreateScope<WalletPresentationScope>(PRESENTATION_SCOPE_ID)
         .also { it.registerCallback(pinSessionClearCallback) }
 
-fun closePresentationScope() {
-    runCatching {
-        KoinPlatform.getKoin().getScopeOrNull(PRESENTATION_SCOPE_ID)?.close()
+/**
+ * The presentation scope open right now, if any. A presentation captures it when it starts, so it
+ * can later close that scope and never a newer presentation's scope that took over the same id.
+ */
+fun currentPresentationScope(): org.koin.core.scope.Scope? =
+    runCatching { KoinPlatform.getKoin().getScopeOrNull(PRESENTATION_SCOPE_ID) }.getOrNull()
+
+/**
+ * Closes [scope], unless it is already closed.
+ *
+ * Closing a scope twice is not harmless: Koin's `Scope.close()` unregisters the scope by id, so a
+ * second close would unregister a newer presentation's scope without closing it.
+ */
+fun closePresentationScope(scope: org.koin.core.scope.Scope?) {
+    if (scope == null) return
+    // Callers run on different threads, so the check and the close must not interleave.
+    synchronized(scope) {
+        if (!scope.closed) {
+            runCatching { scope.close() }
+        }
     }
 }

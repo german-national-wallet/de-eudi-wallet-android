@@ -49,6 +49,7 @@ class ThemeColors {
         internal const val eudiw_theme_light_divider: Long = 0xFFD9D9D9
         internal const val eudiw_theme_light_highlight: Long = 0xED546E7A
         internal const val eudiw_theme_light_default_eaa: Long = 0xFF5B5B71
+        private const val eudiw_theme_light_loader_error: Long = 0xFF950F00
 
         private const val eudiw_theme_dark_surfaceBrightest: Long = black
 
@@ -58,6 +59,7 @@ class ThemeColors {
         internal const val eudiw_theme_dark_pending: Long = 0xFFCC8B3F
         internal const val eudiw_theme_dark_divider: Long = 0xFFD9D9D9
         internal const val eudiw_theme_dark_highlight: Long = 0xFFCAC4D0
+        private const val eudiw_theme_dark_loader_error: Long = 0xFFCB8179
         internal const val eudiw_theme_dark_default_eaa: Long = 0xFFA5A5B8
 
         private const val eudiw_theme_light_color_pid: Long = 0xFF02818B
@@ -235,6 +237,18 @@ class ThemeColors {
 
         /** Outline of a [warningContainer] surface, e.g. the stripe of a warning banner. */
         val warningOutline: Color get() = Color(designColors.schemesWarningOutline)
+
+        // Loading ring (motion styleguide 06): track and head keep the light-scheme greens on every
+        // surface, since the dark success outline is not a green. The error reds are not in the
+        // Figma export yet.
+        val loaderTrack: Color get() = Color(LightColors.schemesSuccess)
+        val loaderHead: Color get() = Color(LightColors.schemesSuccessOutline)
+        val loaderError: Color
+            get() = if (isInDarkMode) {
+                Color(eudiw_theme_dark_loader_error)
+            } else {
+                Color(eudiw_theme_light_loader_error)
+            }
 
         val labelLarge: Color
             get() = Color(designColors.schemesOnBackground)

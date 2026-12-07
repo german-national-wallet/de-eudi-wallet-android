@@ -22,34 +22,42 @@ import kotlin.test.assertEquals
 class NfcAntennaPositionTest {
 
     @Test
-    fun `an antenna high on the back reads as the top of the device`() {
-        assertEquals(
-            NfcAntennaPosition.TOP,
-            nfcAntennaPositionOf(locationYMillimeters = 130, deviceHeightMillimeters = 150),
-        )
+    fun `the top third of the back reads as the top, boundary included`() {
+        assertPosition(NfcAntennaPosition.TOP, locationY = 0, deviceHeight = 150)
+        assertPosition(NfcAntennaPosition.TOP, locationY = 20, deviceHeight = 150)
+        assertPosition(NfcAntennaPosition.TOP, locationY = 31, deviceHeight = 164)
+        // Exactly a third down.
+        assertPosition(NfcAntennaPosition.TOP, locationY = 50, deviceHeight = 150)
     }
 
     @Test
-    fun `an antenna halfway up the back reads as the middle of the device`() {
-        assertEquals(
-            NfcAntennaPosition.MIDDLE,
-            nfcAntennaPositionOf(locationYMillimeters = 75, deviceHeightMillimeters = 150),
-        )
+    fun `the middle third of the back reads as the middle, boundaries excluded`() {
+        assertPosition(NfcAntennaPosition.MIDDLE, locationY = 51, deviceHeight = 150)
+        assertPosition(NfcAntennaPosition.MIDDLE, locationY = 75, deviceHeight = 150)
+        assertPosition(NfcAntennaPosition.MIDDLE, locationY = 99, deviceHeight = 150)
     }
 
     @Test
-    fun `an antenna low on the back reads as the bottom of the device`() {
-        assertEquals(
-            NfcAntennaPosition.BOTTOM,
-            nfcAntennaPositionOf(locationYMillimeters = 20, deviceHeightMillimeters = 150),
-        )
+    fun `the bottom third of the back reads as the bottom, boundary included`() {
+        // Exactly two thirds down.
+        assertPosition(NfcAntennaPosition.BOTTOM, locationY = 100, deviceHeight = 150)
+        assertPosition(NfcAntennaPosition.BOTTOM, locationY = 130, deviceHeight = 150)
+        assertPosition(NfcAntennaPosition.BOTTOM, locationY = 150, deviceHeight = 150)
     }
 
     @Test
-    fun `a device that reports no height keeps the middle position`() {
+    fun `a device that reports no usable height falls back to the top`() {
+        assertPosition(NfcAntennaPosition.TOP, locationY = 130, deviceHeight = 0)
+        assertPosition(NfcAntennaPosition.TOP, locationY = 130, deviceHeight = -1)
+    }
+
+    private fun assertPosition(expected: NfcAntennaPosition, locationY: Int, deviceHeight: Int) {
         assertEquals(
-            NfcAntennaPosition.MIDDLE,
-            nfcAntennaPositionOf(locationYMillimeters = 130, deviceHeightMillimeters = 0),
+            expected,
+            nfcAntennaPositionOf(
+                locationYMillimeters = locationY, deviceHeightMillimeters = deviceHeight
+            ),
+            "locationY = $locationY, deviceHeight = $deviceHeight",
         )
     }
 }

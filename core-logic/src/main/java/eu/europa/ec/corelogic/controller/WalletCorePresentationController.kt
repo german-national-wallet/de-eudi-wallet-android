@@ -303,7 +303,7 @@ class WalletCorePresentationControllerImpl(
     private val activityLog: ActivityLogRepository,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : WalletCorePresentationController {
-    private val logTag = "WaCorePresContrImpl" // tags are limited to 23 characters
+    private val logTag = "WalletCorePresentationController"
 
     private val genericErrorMessage = resourceProvider.genericErrorMessage()
 

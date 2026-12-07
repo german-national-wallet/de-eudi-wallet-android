@@ -37,6 +37,7 @@ dependencies {
     implementation(project(LibraryModule.BusinessLogic.path))
     implementation(project(LibraryModule.NetworkLogic.path))
     implementation(project(LibraryModule.AnalyticsLogic.path))
+    implementation(project(LibraryModule.RaspLogic.path))
 
     implementation(libs.gson)
     implementation(libs.nimbus.jose.jwt)

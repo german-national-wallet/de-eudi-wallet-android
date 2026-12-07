@@ -41,10 +41,13 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import org.sprind.wallet.assemblylogic.controller.AppBlockingController
 import org.sprind.wallet.assemblylogic.controller.AppBlockingState
 import org.sprind.wallet.assemblylogic.controller.WalletRevocationResetCoordinator
+import org.sprind.wallet.assemblylogic.ui.StorageLockedGate
+import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedStore
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import eu.europa.ec.commonfeature.router.featureCommonGraph
 import eu.europa.ec.dashboardfeature.router.featureDashboardGraph
@@ -53,12 +56,15 @@ import eu.europa.ec.presentationfeature.router.presentationGraph
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.startupfeature.router.featureStartupGraph
 import org.sprind.wallet.uilogic.component.AppBlockingScreen
+import org.sprind.wallet.uilogic.navigation.helpPageGraph
 import org.sprind.wallet.onboardingfeature.setup.platformauth.PlatformAuthBlockingScreen
 import eu.europa.ec.uilogic.container.EudiComponentActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import eu.europa.ec.businesslogic.controller.log.LogController
+import org.sprind.wallet.businesslogic.controller.storage.EncryptedPrefsUnavailableException
 import org.sprind.wallet.businesslogic.controller.storage.StorageController
 import org.sprind.wallet.cardreaderfeature.router.featureCardReaderGraph
 import org.sprind.wallet.corelogic.platformauth.PlatformAuthInvariant
@@ -67,7 +73,7 @@ import org.sprind.wallet.onboardingfeature.router.featureOnboardingGraph
 import org.sprind.wallet.onboardingfeature.setup.router.featureSetupGraph
 import org.sprind.wallet.pushnotificationsfeature.dispatcher.FcmMessageDispatcher
 import org.sprind.wallet.pushnotificationsfeature.interactor.PushNotificationsInteractor
-import org.sprind.wallet.pushnotificationsfeature.service.FcmRegistrationRecovery
+import org.sprind.wallet.pushnotificationsfeature.service.FcmRegistrationSync
 import org.sprind.wallet.pushnotificationsfeature.service.WalletFirebaseMessagingService
 
 class MainActivity : EudiComponentActivity() {
@@ -75,9 +81,10 @@ class MainActivity : EudiComponentActivity() {
     private val appBlockingController: AppBlockingController by inject()
     private val platformAuthInvariant: PlatformAuthInvariant by inject()
     private val storageController: StorageController by inject()
-    private val fcmRegistrationRecovery: FcmRegistrationRecovery by inject()
+    private val fcmRegistrationSync: FcmRegistrationSync by inject()
     private val pushNotificationsInteractor: PushNotificationsInteractor by inject()
     private val walletRevocationStore: WalletRevocationStore by inject()
+    private val appVersionOutdatedStore: AppVersionOutdatedStore by inject()
     private val walletRevocationResetCoordinator: WalletRevocationResetCoordinator by inject()
     private val logController: LogController by inject()
     private val fcmMessageDispatcher: FcmMessageDispatcher by inject()
@@ -86,11 +93,18 @@ class MainActivity : EudiComponentActivity() {
     @Volatile
     private var isResetting = false
 
+    private var storageAccess by mutableStateOf(StorageAccess.Open)
+
+    private val storageLocked get() = storageAccess != StorageAccess.Open
+
+    /** An FCM launch action that arrived while [storageLocked]; dispatched after unlocking. */
+    private var pendingFcmIntent: Intent? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setHideOverlayWindows(true)
         if (platformAuthInvariant.isDeviceSecure()) {
-            storageController.onInitializeStorage(onBeforeWipe = ::showClearAppDataToast)
+            initializeStorage(beforeNavigation = true)
         }
         handleFcmLaunchAction(intent)
         setContent {
@@ -99,11 +113,55 @@ class MainActivity : EudiComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        // Before super: it reads acceptsDeepLinks().
+        if (platformAuthInvariant.isDeviceSecure()) initializeStorage()
         super.onNewIntent(intent)
         handleFcmLaunchAction(intent)
     }
 
+    override fun acceptsDeepLinks(): Boolean = !storageLocked
+
+    private fun initializeStorage(beforeNavigation: Boolean = false) {
+        val wasLocked = storageLocked
+        storageAccess = try {
+            storageController.onInitializeStorage(onBeforeWipe = ::showClearAppDataToast)
+            storageController.requireAccessible()
+            StorageAccess.Open
+        } catch (e: EncryptedPrefsUnavailableException) {
+            if (e !is EncryptedPrefsUnavailableException.Locked &&
+                e !is EncryptedPrefsUnavailableException.Transient
+            ) throw e
+            logController.w(TAG) { "Encrypted storage unavailable, asking the user to authenticate: ${e.message}" }
+            if (beforeNavigation || storageAccess == StorageAccess.LockedAtStart) {
+                StorageAccess.LockedAtStart
+            } else {
+                StorageAccess.Relocked
+            }
+        }
+        if (wasLocked && !storageLocked) onStorageUnlocked()
+    }
+
+    private fun onStorageUnlocked() {
+        pendingFcmIntent?.let {
+            pendingFcmIntent = null
+            handleFcmLaunchAction(it)
+        }
+        resumeDeferredDeepLink()
+    }
+
+    private fun onStorageAuthenticated() {
+        initializeStorage()
+        if (storageLocked) {
+            logController.e(TAG) { "Encrypted storage still locked after authentication" }
+            finish()
+        }
+    }
+
     private fun handleFcmLaunchAction(intent: Intent?) {
+        if (storageLocked) {
+            if (intent?.hasExtra(WalletFirebaseMessagingService.KEY_ACTION) == true) pendingFcmIntent = intent
+            return
+        }
         val action = intent?.getStringExtra(WalletFirebaseMessagingService.KEY_ACTION) ?: return
         intent.removeExtra(WalletFirebaseMessagingService.KEY_ACTION)
         fcmMessageDispatcher.dispatch(action = action, scope = lifecycleScope)
@@ -142,39 +200,48 @@ class MainActivity : EudiComponentActivity() {
     @Composable
     private fun SecuredWalletContent(secureResumeCount: Int) {
         var blockingState by remember { mutableStateOf<AppBlockingState?>(null) }
+        val isAppVersionOutdated by appVersionOutdatedStore.outdatedFlow.collectAsStateWithLifecycle()
+        val isWalletRevoked by walletRevocationStore.revokedFlow.collectAsStateWithLifecycle()
         val coroutineScope = rememberCoroutineScope()
         val context = LocalContext.current
 
-        LaunchedEffect(Unit) {
-            walletRevocationStore.revokedFlow.collect { revoked ->
-                if (revoked) blockingState = appBlockingController.blockingState()
-            }
+        LaunchedEffect(isAppVersionOutdated) {
+            if (isAppVersionOutdated) blockingState = appBlockingController.blockingState()
         }
 
-        LaunchedEffect(secureResumeCount) {
+        // Also keyed on storageLocked: a biometric unlock does not pause the activity.
+        LaunchedEffect(secureResumeCount, storageLocked) {
             if (secureResumeCount == 0) return@LaunchedEffect
-            blockingState = appBlockingController.blockingState()
             // Repeated from onCreate, which skips it without a secure lock screen.
-            storageController.onInitializeStorage(onBeforeWipe = ::showClearAppDataToast)
+            initializeStorage()
+            if (storageLocked) return@LaunchedEffect
+            blockingState = appBlockingController.blockingState()
             refreshFeatureFlagsInBackground(coroutineScope) { blockingState = it }
-            retryPushNotificationRegistrationIfNeeded(coroutineScope)
+            syncPushNotificationRegistration(coroutineScope)
             runPendingRevocationRecheckIfNeeded(coroutineScope) { blockingState = it }
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            Content(intent) {
-                featureStartupGraph(it)
-                featureOnboardingGraph(it)
-                featureSetupGraph(it)
-                featureRevocationGraph(it)
-                featureCommonGraph(it)
-                featureDashboardGraph(it)
-                presentationGraph(it)
-                featureIssuanceGraph(it)
-                featureCardReaderGraph(it)
+            if (!isAppVersionOutdated &&
+                !isWalletRevoked &&
+                storageAccess != StorageAccess.LockedAtStart
+            ) {
+                Content(intent) {
+                    featureStartupGraph(it)
+                    featureOnboardingGraph(it)
+                    featureSetupGraph(it)
+                    featureRevocationGraph(it)
+                    featureCommonGraph(it)
+                    featureDashboardGraph(it)
+                    presentationGraph(it)
+                    featureIssuanceGraph(it)
+                    featureCardReaderGraph(it)
+                    helpPageGraph(it)
+                }
             }
 
-            when (blockingState) {
+            // Revocation is read from the same state as the gate above, so both change together.
+            when (if (isWalletRevoked) AppBlockingState.WalletRevoked else blockingState) {
                 AppBlockingState.MinimumAppVersion -> {
                     AppBlockingScreen(
                         title = stringResource(R.string.app_update_required_title),
@@ -194,6 +261,13 @@ class MainActivity : EudiComponentActivity() {
                 }
 
                 AppBlockingState.PlatformAuthentication, null -> Unit
+            }
+
+            if (storageLocked) {
+                StorageLockedGate(
+                    onAuthenticated = ::onStorageAuthenticated,
+                    onDismiss = ::finish,
+                )
             }
         }
     }
@@ -273,10 +347,28 @@ class MainActivity : EudiComponentActivity() {
         }
     }
 
-    private fun retryPushNotificationRegistrationIfNeeded(scope: CoroutineScope) {
+    /** Creates, renews or deletes the PNS registration to match the notification permission. */
+    private fun syncPushNotificationRegistration(scope: CoroutineScope) {
         scope.launch {
-            fcmRegistrationRecovery.registerIfNeeded()
+            try {
+                fcmRegistrationSync.sync()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logController.e(TAG, e)
+            }
         }
+    }
+
+    /** Whether the encrypted preferences can be read, and whether the navigation runs. */
+    private enum class StorageAccess {
+        Open,
+
+        /** Locked before the navigation started: only the gate is shown. */
+        LockedAtStart,
+
+        /** Locked after the navigation started: the gate covers it and its back stack stays. */
+        Relocked,
     }
 
     companion object {

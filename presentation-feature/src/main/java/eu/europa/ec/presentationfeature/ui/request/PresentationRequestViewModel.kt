@@ -37,6 +37,7 @@ import eu.europa.ec.uilogic.component.dialog.GenericErrorDialogConfig
 import eu.europa.ec.uilogic.config.NavigationType
 import eu.europa.ec.uilogic.navigation.DashboardScreens
 import eu.europa.ec.uilogic.navigation.IssuanceScreens
+import eu.europa.ec.uilogic.navigation.ModuleRoute
 import eu.europa.ec.uilogic.navigation.PresentationScreens
 import eu.europa.ec.uilogic.serializer.UiSerializer
 import kotlinx.coroutines.Job
@@ -126,10 +127,6 @@ class PresentationRequestViewModel(
                 )
             }
         )
-    }
-
-    override fun getNextScreen(): String {
-        return PresentationScreens.PresentationSuccess.screenRoute
     }
 
     override fun doWork() {
@@ -406,10 +403,10 @@ class PresentationRequestViewModel(
                         if (initiatorScreen != null) {
                             doNavigation(NavigationType.PopTo(initiatorScreen))
                         } else {
-                            doNavigation(NavigationType.PushRoute(DashboardScreens.Dashboard.screenRoute))
+                            navigateToDashboard()
                         }
                     } else {
-                        doNavigation(NavigationType.PushRoute(DashboardScreens.Dashboard.screenRoute))
+                        navigateToDashboard()
                     }
                 }
 
@@ -421,11 +418,8 @@ class PresentationRequestViewModel(
                     if (isNavigatingToPresentationContinuation) return@collect
                     isNavigatingToPresentationContinuation = true
                     telemetry.endSpan(TelemetryConstants.PRESENTATION)
-                    // See refreshBatchBeforeLeaving(). No teardown here: the success screen's
-                    // ViewModel closes the presentation scope when it goes away.
-                    presentationRequestInteractor.reissueLowBatchDocumentsIfNeeded()
-                    //Navigate to Presentation Success
-                    doNavigation(NavigationType.PushRoute(getNextScreen()))
+                    refreshBatchBeforeLeaving(isDynamicIssuance = false)
+                    navigateToDashboard()
                 }
 
                 is PresentationRequestProcessPartialState.UserAuthenticationRequired -> {
@@ -575,7 +569,7 @@ class PresentationRequestViewModel(
             is PresentationDocumentSubmissionPartialState.Failure.Unknown -> {
                 // WD-4273: retry re-submits the documents. The PIN session and
                 // the processRequest() collector are still alive, so a
-                // successful re-send continues to the success screen.
+                // successful re-send continues to the Dashboard.
                 showPresentationError(
                     error = result.error,
                     onRetry = ::retrySendRequestedDocuments,
@@ -760,7 +754,7 @@ class PresentationRequestViewModel(
         unBlockTimerJob?.cancel()
         appCoroutineScope.launch {
             delay(100)
-            closePresentationScope()
+            closePresentationScope(presentationScope)
         }
     }
 
@@ -845,6 +839,16 @@ class PresentationRequestViewModel(
         }
     }
 
+    /** Leaves the presentation for the Dashboard, dropping the whole presentation flow from the back stack. */
+    private fun navigateToDashboard() {
+        doNavigation(
+            NavigationType.PushRoute(
+                route = DashboardScreens.Dashboard.screenRoute,
+                popUpToRoute = ModuleRoute.PresentationModule.route,
+            )
+        )
+    }
+
     private fun navigateToPresentationLoading() {
         isNavigatingToPresentationContinuation = true
         doNavigation(NavigationType.PushRoute(PresentationScreens.PresentationLoading.screenRoute))
@@ -852,9 +856,9 @@ class PresentationRequestViewModel(
 
     /**
      * Runs the post-presentation batch refresh (spec step 043), then tears the presentation down,
-     * both before the verifier's redirect is opened.
+     * both before leaving for the verifier's redirect or the Dashboard.
      *
-     * Awaited rather than backgrounded because the redirect puts the wallet in the background, and
+     * Awaited rather than backgrounded because a redirect puts the wallet in the background, and
      * Android 15+ then revokes its network access (`blocked=APP_BACKGROUND`) and destroys its
      * sockets, killing the refresh part-way through. It cannot move to WorkManager either:
      * re-issuing a PID creates rWSCA keys, which needs the in-memory PIN session that exists only
@@ -868,9 +872,9 @@ class PresentationRequestViewModel(
         try {
             presentationRequestInteractor.reissueLowBatchDocumentsIfNeeded()
         } finally {
-            presentationRequestInteractor.stopPresentation()
+            stopPresentation()
             if (!isDynamicIssuance) {
-                closePresentationScope()
+                closePresentationScope(presentationScope)
             }
         }
     }

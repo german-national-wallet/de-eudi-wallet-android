@@ -82,7 +82,7 @@ class WalletRegistrationControllerImpl(
     private val apiClient: WalletApiClient,
     private val logController: LogController,
 ) : WalletRegistrationController {
-    private val logTag = javaClass.simpleName
+    private val logTag = "WalletRegistrationController"
     override fun getChallenge(): Flow<RegistrationChallengePartialState> = flow {
         runSuspendCatching {
             when (val result = apiClient.getChallenge()) {

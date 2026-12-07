@@ -29,7 +29,7 @@ class LoggingRwscaController(
     private val logController: LogController,
     private val delegate: RwscaController,
 ) : RwscaController {
-    private val logTag = javaClass.simpleName
+    private val logTag = "LoggingRwscaController"
 
     override suspend fun createKeys(
         mdvmRegistration: MdvmRegistration,

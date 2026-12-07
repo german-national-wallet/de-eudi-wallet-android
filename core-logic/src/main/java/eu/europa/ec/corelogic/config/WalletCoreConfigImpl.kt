@@ -139,6 +139,10 @@ internal class WalletCoreConfigImpl(
                         registrationCaTrustAnchors.map { context.readCertificate(it) },
                         revocationPolicy = RevocationPolicy.HardFail,
                     )
+                    configureIssuerRegistrationTrust(
+                        registrationCaTrustAnchors.map { context.readCertificate(it) },
+                        revocationPolicy = RevocationPolicy.HardFail,
+                    )
                     configureCrlCache(sharedCrlCache)
                     configureWrpRegistrationPolicy(WrpRegistrationPolicy.Enabled)
                 }

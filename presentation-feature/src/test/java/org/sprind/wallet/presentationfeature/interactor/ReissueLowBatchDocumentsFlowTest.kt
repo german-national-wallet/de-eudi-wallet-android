@@ -182,6 +182,44 @@ class ReissueLowBatchDocumentsFlowTest {
         }
 
     @Test
+    fun `points the disclosed document at its re-issued replacement`() =
+        coroutineRule.runTest {
+            val sdJwt = issuedDoc("pid-sdjwt", sdJwtPidFormat, credentials = 1)
+            val mdoc = issuedDoc("pid-mdoc", mdocPidFormat, credentials = 5)
+            val disclosedDocuments = mutableListOf(disclosed("pid-sdjwt"))
+            whenever(presentationController.disclosedDocuments).thenReturn(disclosedDocuments)
+            whenever(documentsController.getAllIssuedDocuments()).thenReturn(listOf(sdJwt, mdoc))
+            whenever(documentsController.reissueDocument(sdJwt))
+                .thenReturn(flowOf(ReissueDocumentPartialState.Success(listOf("pid-sdjwt-new"))))
+            whenever(documentsController.reissueDocument(mdoc))
+                .thenReturn(flowOf(ReissueDocumentPartialState.Success(listOf("pid-mdoc-new"))))
+
+            runFlow().toList()
+
+            assertEquals(listOf("pid-sdjwt-new"), disclosedDocuments.map { it.documentId })
+        }
+
+    @Test
+    fun `keeps the disclosed id and warns when re-issuance returns more than one document`() =
+        coroutineRule.runTest {
+            val sdJwt = issuedDoc("pid-sdjwt", sdJwtPidFormat, credentials = 1)
+            val mdoc = issuedDoc("pid-mdoc", mdocPidFormat, credentials = 5)
+            val disclosedDocuments = mutableListOf(disclosed("pid-sdjwt"))
+            whenever(presentationController.disclosedDocuments).thenReturn(disclosedDocuments)
+            whenever(documentsController.getAllIssuedDocuments()).thenReturn(listOf(sdJwt, mdoc))
+            whenever(documentsController.reissueDocument(sdJwt)).thenReturn(
+                flowOf(ReissueDocumentPartialState.Success(listOf("pid-mdoc-new", "pid-sdjwt-new")))
+            )
+            whenever(documentsController.reissueDocument(mdoc))
+                .thenReturn(flowOf(ReissueDocumentPartialState.Success(listOf("pid-mdoc-new"))))
+
+            runFlow().toList()
+
+            assertEquals(listOf("pid-sdjwt"), disclosedDocuments.map { it.documentId })
+            verify(logController).w(any(), any())
+        }
+
+    @Test
     fun `does not refresh when nothing was disclosed`() =
         coroutineRule.runTest {
             whenever(presentationController.disclosedDocuments).thenReturn(mutableListOf())

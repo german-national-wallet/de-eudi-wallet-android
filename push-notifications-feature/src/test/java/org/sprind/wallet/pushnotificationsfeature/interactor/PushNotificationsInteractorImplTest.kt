@@ -30,23 +30,17 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
-import org.sprind.wallet.authenticationlogic.model.MdvmRegistration
 import org.sprind.wallet.authenticationlogic.model.toMdvmError
 import org.sprind.wallet.authenticationlogic.provider.MdvmAuthContext
 import org.sprind.wallet.authenticationlogic.provider.MdvmAuthContextProvider
-import org.sprind.wallet.commonfeature.interactor.MdvmInteractor
+import org.sprind.wallet.authenticationlogic.provider.WalletRevocationConfirmer
 import org.sprind.wallet.networklogic.common.model.ApiResult
-import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorType
-import org.mockito.kotlin.inOrder
-import org.mockito.kotlin.verifyNoInteractions
-import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorResponse
 import org.sprind.wallet.networklogic.pushnotifications.api.PushNotificationsApiClient
 import org.sprind.wallet.networklogic.pushnotifications.api.SigningPushNotificationsApiClient
 import org.sprind.wallet.networklogic.pushnotifications.model.PushNotificationsChallengeResponse
 import org.sprind.wallet.networklogic.pushnotifications.model.PushNotificationsErrorResponse
 import java.security.PrivateKey
-import java.io.IOException
 
 class PushNotificationsInteractorImplTest {
 
@@ -63,7 +57,7 @@ class PushNotificationsInteractorImplTest {
     private lateinit var mdvmAuthContextProvider: MdvmAuthContextProvider
 
     @Mock
-    private lateinit var mdvmInteractor: MdvmInteractor
+    private lateinit var walletRevocationConfirmer: WalletRevocationConfirmer
 
     @Mock
     private lateinit var mdvmAuthPrvk: PrivateKey
@@ -71,17 +65,13 @@ class PushNotificationsInteractorImplTest {
     @Mock
     private lateinit var logController: LogController
 
-    @Mock
-    private lateinit var walletRevocationStore: WalletRevocationStore
-
     private lateinit var closeable: AutoCloseable
 
     private val subject by lazy {
         PushNotificationsInteractorImpl(
             pushNotificationsApiClient = pushNotificationsApiClient,
             mdvmAuthContextProvider = mdvmAuthContextProvider,
-            mdvmInteractor = mdvmInteractor,
-            walletRevocationStore = walletRevocationStore,
+            walletRevocationConfirmer = walletRevocationConfirmer,
             logController = logController,
         )
     }
@@ -101,17 +91,10 @@ class PushNotificationsInteractorImplTest {
 
     private val pnsError = PushNotificationsErrorResponse(errorCode = "test-pns-error")
 
-    private val mdvmRegistration = MdvmRegistration(
-        mdvm_wi_id = "test-wi-id",
-        mdvm_token = "test-mdvm-token",
-        wi_mdvm_auth_keys_alias = "test-key-alias",
-    )
-
     @Before
     fun before() {
         closeable = MockitoAnnotations.openMocks(this)
         whenever(pushNotificationsApiClient.signingApi(any())).thenReturn(signingPushNotificationsApiClient)
-        whenever(walletRevocationStore.isRevoked()).thenReturn(false)
     }
 
     @After
@@ -249,142 +232,20 @@ class PushNotificationsInteractorImplTest {
 
     // endregion
 
-    // region handleRevocationPush
+    // region revocation
 
     @Test
-    fun `handleRevocationPush retries when first renewal succeeds`() = coroutineRule.runTest {
-        whenever(mdvmInteractor.mdvmRegistration(forceRenewal = true))
-            .thenReturn(ApiResult.Success(mdvmRegistration))
-            .thenReturn(ApiResult.Success(mdvmRegistration))
-
+    fun `handleRevocationPush delegates to the revocation confirmer`() = coroutineRule.runTest {
         subject.handleRevocationPush()
 
-        verify(mdvmInteractor, org.mockito.Mockito.times(2)).mdvmRegistration(forceRenewal = true)
-        // Two conclusive responses: no recheck left behind.
-        inOrder(walletRevocationStore) {
-            verify(walletRevocationStore).markRecheckPending()
-            verify(walletRevocationStore).clearRecheckPending()
-        }
+        verify(walletRevocationConfirmer).confirmRevocation()
     }
 
     @Test
-    fun `handleRevocationPush does not retry when first renewal fails`() = coroutineRule.runTest {
-        whenever(mdvmInteractor.mdvmRegistration(forceRenewal = true))
-            .thenReturn(ApiResult.Failure(mdvmError))
-
-        subject.handleRevocationPush()
-
-        verify(mdvmInteractor).mdvmRegistration(forceRenewal = true)
-        // A transient server error says nothing about revocation: the recheck must survive it.
-        verify(walletRevocationStore).markRecheckPending()
-        verify(walletRevocationStore, never()).clearRecheckPending()
-    }
-
-    @Test
-    fun `handleRevocationPush clears the recheck when the failure is ACCOUNT_REVOKED`() =
-        coroutineRule.runTest {
-            whenever(mdvmInteractor.mdvmRegistration(forceRenewal = true))
-                .thenReturn(
-                    ApiResult.Failure(
-                        MdvmErrorResponse(code = MdvmErrorType.ACCOUNT_REVOKED.code).toMdvmError()
-                    )
-                )
-
-            subject.handleRevocationPush()
-
-            verify(walletRevocationStore).clearRecheckPending()
-        }
-
-    @Test
-    fun `handleRevocationPush keeps the recheck when the retry is a transient failure`() =
-        coroutineRule.runTest {
-            whenever(mdvmInteractor.mdvmRegistration(forceRenewal = true))
-                .thenReturn(ApiResult.Success(mdvmRegistration))
-                .thenReturn(ApiResult.Failure(mdvmError))
-
-            subject.handleRevocationPush()
-
-            verify(mdvmInteractor, org.mockito.Mockito.times(2)).mdvmRegistration(forceRenewal = true)
-            verify(walletRevocationStore, never()).clearRecheckPending()
-        }
-
-    @Test
-    fun `handleRevocationPush leaves the recheck pending when the renewal throws`() = coroutineRule.runTest {
-        whenever(mdvmInteractor.mdvmRegistration(forceRenewal = true))
-            .thenAnswer { throw IOException("device offline") }
-
-        runCatching { subject.handleRevocationPush() }
-
-        verify(walletRevocationStore).markRecheckPending()
-        verify(walletRevocationStore, never()).clearRecheckPending()
-    }
-
-    @Test
-    fun `handleRevocationPush is a no-op when the wallet is already locked`() = coroutineRule.runTest {
-        whenever(walletRevocationStore.isRevoked()).thenReturn(true)
-
-        subject.handleRevocationPush()
-
-        verifyNoInteractions(mdvmInteractor)
-        verify(walletRevocationStore, never()).markRecheckPending()
-    }
-
-    @Test
-    fun `runPendingRevocationRecheck is a no-op without a pending recheck`() = coroutineRule.runTest {
-        whenever(walletRevocationStore.isRecheckPending()).thenReturn(false)
-
+    fun `runPendingRevocationRecheck delegates to the revocation confirmer`() = coroutineRule.runTest {
         subject.runPendingRevocationRecheck()
 
-        verifyNoInteractions(mdvmInteractor)
-    }
-
-    @Test
-    fun `runPendingRevocationRecheck clears the flag on a conclusive response`() = coroutineRule.runTest {
-        whenever(walletRevocationStore.isRecheckPending()).thenReturn(true)
-        whenever(mdvmInteractor.mdvmRegistration(forceRenewal = true))
-            .thenReturn(ApiResult.Success(mdvmRegistration))
-
-        subject.runPendingRevocationRecheck()
-
-        verify(mdvmInteractor).mdvmRegistration(forceRenewal = true)
-        verify(walletRevocationStore).clearRecheckPending()
-    }
-
-    @Test
-    fun `runPendingRevocationRecheck keeps the flag on a transient failure`() = coroutineRule.runTest {
-        whenever(walletRevocationStore.isRecheckPending()).thenReturn(true)
-        whenever(mdvmInteractor.mdvmRegistration(forceRenewal = true))
-            .thenReturn(ApiResult.Failure(mdvmError))
-
-        subject.runPendingRevocationRecheck()
-
-        verify(walletRevocationStore, never()).clearRecheckPending()
-    }
-
-    @Test
-    fun `runPendingRevocationRecheck keeps the flag when the renewal throws`() = coroutineRule.runTest {
-        whenever(walletRevocationStore.isRecheckPending()).thenReturn(true)
-        whenever(mdvmInteractor.mdvmRegistration(forceRenewal = true))
-            .thenAnswer { throw IOException("device offline") }
-
-        subject.runPendingRevocationRecheck()
-
-        verify(walletRevocationStore, never()).clearRecheckPending()
-    }
-
-    @Test
-    fun `handleRevocationPush retries when first succeeds and second fails with ACCOUNT_REVOKED`() = coroutineRule.runTest {
-        whenever(mdvmInteractor.mdvmRegistration(forceRenewal = true))
-            .thenReturn(ApiResult.Success(mdvmRegistration))
-            .thenReturn(
-                ApiResult.Failure(
-                    MdvmErrorResponse(code = MdvmErrorType.ACCOUNT_REVOKED.code).toMdvmError()
-                )
-            )
-
-        subject.handleRevocationPush()
-
-        verify(mdvmInteractor, org.mockito.Mockito.times(2)).mdvmRegistration(forceRenewal = true)
+        verify(walletRevocationConfirmer).runPendingRecheck()
     }
 
     // endregion

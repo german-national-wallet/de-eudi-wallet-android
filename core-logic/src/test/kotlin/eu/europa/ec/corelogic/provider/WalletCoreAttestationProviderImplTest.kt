@@ -27,11 +27,8 @@ import eu.europa.ec.authenticationlogic.controller.appattestation.AppAttestation
 import eu.europa.ec.authenticationlogic.controller.appattestation.WalletAttestationGenerationResult
 import eu.europa.ec.authenticationlogic.model.JwtKeyPair
 import eu.europa.ec.authenticationlogic.model.WalletInstanceAttestationSpec
-import eu.europa.ec.corelogic.config.WalletCoreConfig
 import eu.europa.ec.corelogic.securearea.RwscaKeyInfo
 import eu.europa.ec.eudi.openid4vci.Nonce
-import eu.europa.ec.networklogic.repository.WalletAttestationRepository
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -57,8 +54,6 @@ import java.security.PrivateKey
 
 class WalletCoreAttestationProviderImplTest {
 
-    private val walletCoreConfig = mockk<WalletCoreConfig>(relaxed = true)
-    private val walletAttestationRepository = mockk<WalletAttestationRepository>(relaxed = true)
     private val appAttestationController = mockk<AppAttestationController>()
 
     // A real P-256 SubjectPublicKeyInfo base64 key, reused across the constructed KeyInfos.
@@ -72,8 +67,6 @@ class WalletCoreAttestationProviderImplTest {
     }
 
     private val subject = WalletCoreAttestationProviderImpl(
-        walletCoreConfig = walletCoreConfig,
-        walletAttestationRepository = walletAttestationRepository,
         appAttestationController = appAttestationController,
         ecKeyPairController = ecKeyPairController,
     )
@@ -95,7 +88,6 @@ class WalletCoreAttestationProviderImplTest {
 
             assertEquals(wia, result.getOrNull())
             verify(exactly = 1) { appAttestationController.generateAttestation(KEYSTORE_ALIAS) }
-            coVerify(exactly = 0) { walletAttestationRepository.getWalletAttestation(any(), any()) }
         }
 
     @Test
@@ -278,6 +270,19 @@ class WalletCoreAttestationProviderImplTest {
         assertTrue(
             result.exceptionOrNull()?.message.orEmpty().contains("mixed rWSCA and non-rWSCA")
         )
+    }
+
+    @Test
+    fun `getKeyAttestation refuses non-rWSCA keys`() = runTest {
+        // EAA keys get no key attestation (WD-5215): the provider fails closed instead of
+        // fetching one from an outside wallet provider. It has no network dependency left.
+        val result = subject.getKeyAttestation(
+            listOf(plainKey(), keystoreKey()),
+            nonce = Nonce("issuer-c-nonce"),
+        )
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is UnsupportedOperationException)
     }
 
     @Test

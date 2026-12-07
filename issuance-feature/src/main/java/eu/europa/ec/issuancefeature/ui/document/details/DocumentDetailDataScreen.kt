@@ -1,6 +1,5 @@
 package eu.europa.ec.issuancefeature.ui.document.details
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,18 +29,21 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import eu.europa.ec.resourceslogic.R
+import eu.europa.ec.resourceslogic.theme.values.ThemeColors
+import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.content.ContentScreen
 import eu.europa.ec.uilogic.component.preview.PreviewTheme
 import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPreviews
 import eu.europa.ec.uilogic.component.utils.OneTimeLaunchedEffect
-import eu.europa.ec.uilogic.component.utils.SPACER_SIZE_1
+import eu.europa.ec.uilogic.component.utils.SPACING_EXTRA_SMALL
 import eu.europa.ec.uilogic.component.utils.SPACING_LARGE
-import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
+import eu.europa.ec.uilogic.component.utils.SPACING_SMALL
 import eu.europa.ec.uilogic.component.wrap.TextConfig
 import eu.europa.ec.uilogic.component.wrap.WrapText
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.onEach
 import org.sprind.wallet.commonfeature.ui.credentialdata.CredentialDataItem
+import org.sprind.wallet.resourceslogic.theme.values.ThemeTextStyles
 import org.sprind.wallet.uilogic.component.NoticeBanner
 
 @Composable
@@ -134,14 +136,15 @@ fun CredentialDataList(
                 isTraversalGroup = false
             },
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(SPACING_LARGE.dp)
     ) {
         item(key = TITLE_KEY) {
             WrapText(
-                modifier = Modifier.semantics {
-                    heading()
-                    traversalIndex = TITLE_TRAVERSAL_INDEX
-                },
+                modifier = Modifier
+                    .padding(bottom = TITLE_BOTTOM_PADDING.dp)
+                    .semantics {
+                        heading()
+                        traversalIndex = TITLE_TRAVERSAL_INDEX
+                    },
                 text = stringResource(
                     if (isPid) R.string.pid_inspection_pid_personal_data_title else R.string.eaa_inspection_eaa_detailed_data_title
                 ),
@@ -154,9 +157,11 @@ fun CredentialDataList(
         }
         item(key = BANNER_KEY) {
             NoticeBanner(
+                modifier = Modifier.padding(bottom = SPACING_SMALL.dp),
                 body = stringResource(
                     if (isPid) R.string.pid_inspection_pid_personal_data_banner else R.string.eaa_inspection_eaa_detailed_data_banner
-                )
+                ),
+                icon = AppIcons.Info,
             )
         }
         itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
@@ -180,13 +185,13 @@ fun CredentialDataList(
 
                 is CredentialDataItem.Heading -> WrapText(
                     modifier = itemModifier
-                        .padding(top = SPACING_MEDIUM.dp)
+                        .padding(top = SPACING_LARGE.dp, bottom = SPACING_EXTRA_SMALL.dp)
                         .semantics { heading() },
                     text = item.title,
                     textConfig = TextConfig(
                         maxLines = Int.MAX_VALUE,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        style = ThemeTextStyles.sectionHeading,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                 )
             }
@@ -198,6 +203,7 @@ fun CredentialDataList(
 private const val TITLE_TRAVERSAL_INDEX = -1f
 private const val TITLE_KEY = "credential_data_title"
 private const val BANNER_KEY = "credential_data_banner"
+private const val TITLE_BOTTOM_PADDING = 20
 
 @Composable
 private fun DetailItem(
@@ -207,24 +213,27 @@ private fun DetailItem(
     isMissing: Boolean = false,
 ) {
     val noValue = stringResource(R.string.__variable_text_credential_data_var_label_empty_value_a11y)
-    Column(modifier = modifier.semantics(mergeDescendants = true) {}) {
+    Column(
+        modifier = modifier
+            .padding(vertical = SPACING_SMALL.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
         WrapText(
             text = label,
             textConfig = TextConfig(
                 maxLines = Int.MAX_VALUE,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelLarge,
+                color = ThemeColors.onBackgroundVariant
             )
         )
         WrapText(
             modifier = Modifier
-                .padding(top = SPACER_SIZE_1.dp)
                 .then(if (isMissing) Modifier.clearAndSetSemantics { text = AnnotatedString(noValue) } else Modifier),
             text = value,
             textConfig = TextConfig(
                 maxLines = Int.MAX_VALUE,
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onBackground
             )
         )
     }

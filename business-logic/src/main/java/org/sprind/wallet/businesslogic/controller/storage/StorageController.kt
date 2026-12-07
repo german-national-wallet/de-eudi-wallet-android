@@ -48,6 +48,13 @@ interface StorageController {
     fun onInitializeStorage(onBeforeWipe: () -> Unit = {})
 
     /**
+     * Opens the encrypted preferences once. Throws [EncryptedPrefsUnavailableException.Locked]
+     * when the master key's authentication window has expired, also after [onInitializeStorage]
+     * has already completed in this process.
+     */
+    fun requireAccessible()
+
+    /**
      * Wipes all wallet app data by delegating to
      * [ActivityManager.clearApplicationUserData]. This clears SharedPreferences
      * (including the encryption-at-rest key), all databases, the noBackupFilesDir,
@@ -87,6 +94,10 @@ class StorageControllerImpl(
             onBeforeWipe()
             wipeAppData()
         }
+    }
+
+    override fun requireAccessible() {
+        prefsController.getInt(AppDataCompatibility.PREF_KEY, AppDataCompatibility.NOT_INITIALIZED_VERSION)
     }
 
     override fun wipeAppData() {

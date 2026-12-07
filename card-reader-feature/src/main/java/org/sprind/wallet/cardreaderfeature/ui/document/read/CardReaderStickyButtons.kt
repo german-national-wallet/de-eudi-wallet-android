@@ -133,12 +133,14 @@ internal fun CardReaderStickyButtons(
             }
         }
 
-        CardReaderRoute.NO_PIN_LETTER_INFO -> {
+        CardReaderRoute.NO_CARD_INFO,
+        CardReaderRoute.NO_PIN_LETTER_INFO,
+        -> {
             WrapStickyPrimaryButton(
                 text = stringResource(R.string.global_office_button),
                 enabled = true,
                 paddingValues = padding,
-                trailingIcon = AppIcons.OpenNewSettings,
+                trailingIcon = AppIcons.Launch,
                 onClick = { onEventSend(Event.OnSearchCitizenOfficeButtonClick(locale)) }
             )
         }
@@ -149,6 +151,7 @@ internal fun CardReaderStickyButtons(
                 topAction = NavigationTopAction(
                     text = stringResource(R.string.pid_issuance_onboarding_cards_tert_button),
                     icon = AppIcons.EidLogo,
+                    onClick = { onEventSend(UpdateBottomSheetState(isOpen = true)) },
                     tintIcon = false,
                 ),
                 buttons = listOf(
@@ -158,7 +161,7 @@ internal fun CardReaderStickyButtons(
                     ),
                     NavigationCardButton(
                         text = AnnotatedString(stringResource(R.string.pid_issuance_onboarding_cards_sec_button)),
-                        onClick = { onEventSend(Event.Close) }
+                        onClick = { onEventSend(Event.OnNoCardButtonClick) }
                     ),
                 ),
             )
@@ -234,7 +237,8 @@ internal fun CardReaderStickyButtons(
             )
         }
 
-        CardReaderRoute.CONSENT -> {
+        // A consent without the provider's rights and certificate cannot be given.
+        CardReaderRoute.CONSENT -> if (state.eidConsent != null) {
             WrapStickyTwoButtons(
                 secondaryText = stringResource(R.string.pid_issuance_data_consent_sec_button),
                 primaryText = stringResource(R.string.pid_issuance_data_consent_prim_button),

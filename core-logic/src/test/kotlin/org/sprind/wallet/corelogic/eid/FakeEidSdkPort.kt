@@ -17,6 +17,7 @@
 package org.sprind.wallet.corelogic.eid
 
 import android.nfc.Tag
+import com.governikus.ausweisapp.sdkwrapper.card.core.AccessRight
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -63,6 +64,14 @@ internal class FakeEidSdkPort : EidSdkPort {
 
     override fun accept() {
         commands += "ACCEPT"
+    }
+
+    override fun requestCertificate() {
+        commands += "GET_CERTIFICATE"
+    }
+
+    override fun setAccessRights(rights: List<AccessRight>) {
+        commands += "SET_ACCESS_RIGHTS ${rights.joinToString(",")}"
     }
 
     override fun setPin(pin: UserPin?) {

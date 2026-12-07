@@ -94,6 +94,7 @@ class ActivityUiMapper(
                 -> {
                 val credential = entry.credentials.first()
                 val deleted = entry.type == ActivityType.DELETION
+                val issuer = entry.issuerName(credential)
                 ActivityDetailUi.CredentialEvent(
                     id = entry.id,
                     title = credential.eventTitle(deleted),
@@ -106,8 +107,8 @@ class ActivityUiMapper(
                     reportUri = reportUri,
                     deleted = deleted,
                     isPid = credential.isPid(),
-                    card = credential.toCardData(),
-                    credential = credential.toSharedCredential(),
+                    card = credential.toCardData(issuer = issuer),
+                    credential = credential.toSharedCredential(issuer = issuer),
                 )
             }
         }
@@ -165,18 +166,23 @@ class ActivityUiMapper(
                 ActivityListItemUi(
                     id = id,
                     title = credential.eventTitle(deleted = type == ActivityType.DELETION),
-                    subtitle = joined(credential.issuerName(), whenText),
+                    subtitle = joined(issuerName(credential), whenText),
                     avatar = credential.avatar(),
                 )
             }
         }
     }
 
-    private fun ActivityCredential.toSharedCredential(): SharedCredentialUi {
+    /** The issuer as recorded at issuance (its registration certificate, if it validated); the PID keeps its fixed line. */
+    private fun ActivityLogEntry.issuerName(credential: ActivityCredential): String =
+        if (credential.isPid()) credential.issuerName()
+        else interactingParty.name?.takeIf { it.isNotBlank() } ?: credential.issuerName()
+
+    private fun ActivityCredential.toSharedCredential(issuer: String = issuerName()): SharedCredentialUi {
         val metadata = issuerMetadata
         return SharedCredentialUi(
             name = displayName(),
-            issuer = issuerName(),
+            issuer = issuer,
             avatar = avatar(),
             claimLabels = presentedClaims.ifEmpty { requestedClaims }.ifEmpty { heldClaims }
                 .map { path -> claimLabel(path, metadata) }
@@ -184,7 +190,7 @@ class ActivityUiMapper(
         )
     }
 
-    private fun ActivityCredential.toCardData(): EaaCardData {
+    private fun ActivityCredential.toCardData(issuer: String): EaaCardData {
         val display = issuerMetadata?.display.getLocalizedValue(
             userLocale = locale,
             fallback = null,
@@ -194,7 +200,7 @@ class ActivityUiMapper(
         return EaaCardData(
             id = documentId,
             description = displayName(),
-            name = issuerName(),
+            name = issuer,
             backgroundColor = display?.backgroundColor,
             backgroundImageUri = display?.backgroundImageUri,
             logoUri = display?.logo?.uri,

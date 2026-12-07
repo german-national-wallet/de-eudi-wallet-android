@@ -100,7 +100,7 @@ class ResourceProviderImpl(
 
 private val markdownBold = Regex("""\*\*(.+?)\*\*""")
 
-internal fun String.markdownToAnnotatedString(): AnnotatedString {
+fun String.markdownToAnnotatedString(): AnnotatedString {
     val source = this
     return buildAnnotatedString {
         var last = 0

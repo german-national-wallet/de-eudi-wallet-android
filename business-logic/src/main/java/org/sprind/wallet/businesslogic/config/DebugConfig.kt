@@ -133,10 +133,12 @@ class DebugConfig(
     override val walletBackendPinnerSpecs = delegate.walletBackendPinnerSpecs
     override val dataProtectionComplaintUrl = delegate.dataProtectionComplaintUrl
     override val reportIssueUrl = delegate.reportIssueUrl
+    override val supportFormUrl = delegate.supportFormUrl
     override val credentialCatalogueUrl = delegate.credentialCatalogueUrl
     override val featureFlagApiBaseUrl = delegate.featureFlagApiBaseUrl
     override val enableDebugMenu = delegate.enableDebugMenu
     override val enableSimulatedEidCard = delegate.enableSimulatedEidCard
     override val settingsLinks = delegate.settingsLinks
+    override val helpLinks = delegate.helpLinks
     override val logConfig: LogConfig = delegate.logConfig
 }

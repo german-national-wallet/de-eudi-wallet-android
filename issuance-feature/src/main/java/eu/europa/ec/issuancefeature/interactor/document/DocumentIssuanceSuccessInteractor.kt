@@ -56,7 +56,10 @@ sealed class DocumentIssuanceSuccessInteractorGetUiItemsPartialState {
 }
 
 interface DocumentIssuanceSuccessInteractor {
-    fun getUiItems(documentIds: List<DocumentId>): Flow<DocumentIssuanceSuccessInteractorGetUiItemsPartialState>
+    fun getUiItems(
+        documentIds: List<DocumentId>,
+        providerName: String?,
+    ): Flow<DocumentIssuanceSuccessInteractorGetUiItemsPartialState>
 }
 
 class DocumentIssuanceSuccessInteractorImpl(
@@ -67,7 +70,10 @@ class DocumentIssuanceSuccessInteractorImpl(
     private val genericErrorMsg
         get() = resourceProvider.genericErrorMessage()
 
-    override fun getUiItems(documentIds: List<DocumentId>): Flow<DocumentIssuanceSuccessInteractorGetUiItemsPartialState> {
+    override fun getUiItems(
+        documentIds: List<DocumentId>,
+        providerName: String?,
+    ): Flow<DocumentIssuanceSuccessInteractorGetUiItemsPartialState> {
         return flow {
 
             val documentsUi = mutableListOf<DocumentSuccessItemUi>()
@@ -95,7 +101,7 @@ class DocumentIssuanceSuccessInteractorImpl(
                     }
 
                     if (eaaCardData == null) {
-                        eaaCardData = document.toEaaCardData(resourceProvider.getLocale())
+                        eaaCardData = document.toEaaCardData(resourceProvider.getLocale(), providerName)
                     }
 
                     val detailsDocumentItems = document.data.claims

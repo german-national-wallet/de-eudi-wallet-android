@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -40,6 +39,7 @@ import eu.europa.ec.uilogic.component.utils.Z_LOADING
 import eu.europa.ec.uilogic.component.wrap.TextConfig
 import eu.europa.ec.uilogic.component.wrap.WrapText
 import eu.europa.ec.uilogic.extension.clickableNoRipple
+import org.sprind.wallet.uilogic.component.BreathingLoader
 
 @Composable
 fun LoadingIndicator(
@@ -58,7 +58,7 @@ fun LoadingIndicator(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.onBackground)
+            BreathingLoader()
             WrapText(
                 modifier = Modifier.padding(top = SPACING_LARGE.dp),
                 text = text,

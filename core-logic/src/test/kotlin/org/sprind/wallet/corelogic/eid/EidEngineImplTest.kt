@@ -37,6 +37,7 @@ import org.junit.Test
 import org.mockito.Mockito.mock
 import org.sprind.wallet.businesslogic.model.UserPin
 import org.sprind.wallet.businesslogic.model.UserPinImpl
+import java.time.Instant
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -128,6 +129,7 @@ class EidEngineImplTest {
         val workflow = runningAuth(engine())
 
         emit(SdkSignal.AccessRights(listOf(AccessRight.FAMILY_NAME), listOf(AccessRight.FAMILY_NAME), null))
+        emit(SdkSignal.Certificate(CERTIFICATE))
         (workflow.request.value as EidRequest.AccessRights).accept()
         runCurrent()
         emit(SdkSignal.EnterPin(isInputRejected = false, card = card(pinRetryCounter = 3)))
@@ -137,7 +139,7 @@ class EidEngineImplTest {
         runCurrent()
         emit(SdkSignal.AuthSucceeded(REDIRECT_URL))
 
-        assertEquals(listOf("ACCEPT", "SET_PIN 123456"), port.commands)
+        assertEquals(listOf("GET_CERTIFICATE", "ACCEPT", "SET_PIN 123456"), port.commands)
         assertEquals(EidResult.Success(AuthOutcome(REDIRECT_URL)), workflow.outcome.await())
         assertNull(workflow.request.value)
     }
@@ -334,6 +336,128 @@ class EidEngineImplTest {
         assertFalse(port.isConnected)
     }
 
+    @Test
+    fun `the rights are offered only with the provider's certificate`() = runTest {
+        val workflow = runningAuth(engine())
+
+        emit(SdkSignal.AccessRights(listOf(AccessRight.FAMILY_NAME), listOf(AccessRight.FAMILY_NAME), null))
+        assertEquals(listOf("GET_CERTIFICATE"), port.commands)
+        assertNull(workflow.request.value)
+
+        emit(SdkSignal.Certificate(CERTIFICATE))
+        val rights = workflow.request.value as EidRequest.AccessRights
+        assertEquals(listOf(AccessRight.FAMILY_NAME), rights.required)
+        assertEquals(CERTIFICATE, rights.certificate)
+    }
+
+    @Test
+    fun `a certificate no rights wait on is ignored`() = runTest {
+        val workflow = runningAuth(engine())
+
+        emit(SdkSignal.Certificate(CERTIFICATE))
+
+        assertNull(workflow.request.value)
+        assertTrue(port.commands.isEmpty())
+    }
+
+    @Test
+    fun `optional rights are dropped before the rights are offered`() = runTest {
+        val workflow = runningAuth(engine())
+
+        emit(
+            SdkSignal.AccessRights(
+                required = listOf(AccessRight.FAMILY_NAME),
+                effective = listOf(AccessRight.FAMILY_NAME, AccessRight.ADDRESS),
+                transactionInfo = null,
+            )
+        )
+        assertEquals(listOf("SET_ACCESS_RIGHTS "), port.commands)
+        assertNull(workflow.request.value)
+
+        emit(SdkSignal.AccessRights(listOf(AccessRight.FAMILY_NAME), listOf(AccessRight.FAMILY_NAME), null))
+        emit(SdkSignal.Certificate(CERTIFICATE))
+
+        assertEquals(listOf("SET_ACCESS_RIGHTS ", "GET_CERTIFICATE"), port.commands)
+        assertEquals(listOf(AccessRight.FAMILY_NAME), (workflow.request.value as EidRequest.AccessRights).effective)
+    }
+
+    @Test
+    fun `optional rights still there after the drop fail the run`() = runTest {
+        val workflow = runningAuth(engine())
+        val withOptional = SdkSignal.AccessRights(
+            required = listOf(AccessRight.FAMILY_NAME),
+            effective = listOf(AccessRight.FAMILY_NAME, AccessRight.ADDRESS),
+            transactionInfo = null,
+        )
+
+        emit(withOptional)
+        emit(withOptional)
+
+        assertEquals(
+            EidResult.Failure(EidFailure(EidFailure.OPTIONAL_RIGHTS_NOT_DROPPED)),
+            workflow.outcome.await(),
+        )
+        assertEquals(listOf("SET_ACCESS_RIGHTS ", "CANCEL"), port.commands)
+        assertNull(workflow.request.value)
+    }
+
+    @Test
+    fun `rights listed in another order are not dropped again`() = runTest {
+        runningAuth(engine())
+
+        emit(
+            SdkSignal.AccessRights(
+                required = listOf(AccessRight.FAMILY_NAME, AccessRight.ADDRESS),
+                effective = listOf(AccessRight.ADDRESS, AccessRight.FAMILY_NAME),
+                transactionInfo = null,
+            )
+        )
+
+        assertEquals(listOf("GET_CERTIFICATE"), port.commands)
+    }
+
+    @Test
+    fun `a certificate that never comes fails the run`() = runTest {
+        val workflow = runningAuth(engine())
+        emit(SdkSignal.AccessRights(listOf(AccessRight.FAMILY_NAME), listOf(AccessRight.FAMILY_NAME), null))
+
+        advanceTimeBy(14.seconds)
+        runCurrent()
+        assertFalse(workflow.outcome.isCompleted)
+
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(EidResult.Failure(EidFailure(EidFailure.CERTIFICATE_MISSING)), workflow.outcome.await())
+        assertEquals(listOf("GET_CERTIFICATE", "CANCEL"), port.commands)
+    }
+
+    @Test
+    fun `a certificate in time is not failed later`() = runTest {
+        val workflow = runningAuth(engine())
+        emit(SdkSignal.AccessRights(listOf(AccessRight.FAMILY_NAME), listOf(AccessRight.FAMILY_NAME), null))
+        emit(SdkSignal.Certificate(CERTIFICATE))
+
+        advanceTimeBy(30.seconds)
+        runCurrent()
+
+        assertFalse(workflow.outcome.isCompleted)
+        assertTrue(workflow.request.value is EidRequest.AccessRights)
+    }
+
+    @Test
+    fun `a refused certificate request fails the run`() = runTest {
+        val workflow = runningAuth(engine())
+        emit(SdkSignal.AccessRights(listOf(AccessRight.FAMILY_NAME), listOf(AccessRight.FAMILY_NAME), null))
+
+        emit(SdkSignal.BadState("GET_CERTIFICATE"))
+
+        assertEquals(
+            EidResult.Failure(EidFailure(EidFailure.BAD_STATE_PREFIX + "GET_CERTIFICATE")),
+            workflow.outcome.await(),
+        )
+        assertEquals(listOf("GET_CERTIFICATE", "CANCEL"), port.commands)
+    }
+
     private fun card(pinRetryCounter: Int, isDeactivated: Boolean = false) =
         CardInfo(isDeactivated = isDeactivated, isPukInoperative = false, pinRetryCounter = pinRetryCounter)
 
@@ -343,3 +467,13 @@ class EidEngineImplTest {
 private const val TC_TOKEN_URL = "https://pid.example/tcToken"
 private const val REDIRECT_URL = "https://pid.example/refresh?code=1"
 private const val PSEUDONYM_KEY = "pseudonym-key"
+
+private val CERTIFICATE = EidCertificate(
+    subjectName = "PID Provider",
+    subjectUrl = "https://pid.example",
+    issuerName = "Document Verifier",
+    issuerUrl = "https://dv.example",
+    termsOfUsage = "Data protection officer",
+    validFrom = Instant.parse("2026-01-01T00:00:00Z"),
+    validUntil = Instant.parse("2026-12-31T00:00:00Z"),
+)

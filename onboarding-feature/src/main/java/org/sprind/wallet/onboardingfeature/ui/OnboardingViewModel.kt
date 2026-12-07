@@ -47,7 +47,7 @@ class OnboardingViewModel(
         OnboardingPageModel(
             titleRes = R.string.app_onboarding_onboarding_1_title,
             bodyRes = R.string.app_onboarding_onboarding_1_paragraph,
-            animationRes = R.raw.onboarding_1_video,
+            animationRes = R.raw.onboarding_1_animation,
             placeholderRes = R.drawable.onboarding_1_placeholder,
             primaryButtonTextRes = R.string.app_onboarding_onboarding_1_prim_button,
             secondaryButtonTextRes = R.string.app_onboarding_onboarding_1_tertiary_button,
@@ -55,7 +55,7 @@ class OnboardingViewModel(
         OnboardingPageModel(
             titleRes = R.string.app_onboarding_onboarding_2_title,
             bodyRes = R.string.app_onboarding_onboarding_2_paragraph,
-            animationRes = R.raw.onboarding_2_video,
+            animationRes = R.raw.onboarding_2_animation,
             placeholderRes = R.drawable.onboarding_2_placeholder,
             primaryButtonTextRes = R.string.app_onboarding_onboarding_2_prim_button,
             secondaryButtonTextRes = R.string.app_onboarding_onboarding_2_tertiary_button,
@@ -64,7 +64,7 @@ class OnboardingViewModel(
         OnboardingPageModel(
             titleRes = R.string.app_onboarding_onboarding_4_title,
             bodyRes = R.string.app_onboarding_onboarding_4_paragraph,
-            animationRes = R.raw.onboarding_3_video,
+            animationRes = R.raw.onboarding_3_animation,
             placeholderRes = R.drawable.onboarding_3_placeholder,
             primaryButtonTextRes = R.string.app_onboarding_onboarding_4_prim_button,
             secondaryButtonTextRes = null,

@@ -24,6 +24,7 @@ import eu.europa.ec.commonfeature.ui.loading.Effect
 import eu.europa.ec.commonfeature.ui.loading.Event
 import eu.europa.ec.commonfeature.ui.loading.LoadingViewModel
 import eu.europa.ec.corelogic.di.closePresentationScope
+import eu.europa.ec.corelogic.di.currentPresentationScope
 import eu.europa.ec.corelogic.model.AuthenticationData
 import eu.europa.ec.presentationfeature.interactor.PresentationLoadingInteractor
 import eu.europa.ec.presentationfeature.interactor.PresentationLoadingObserveResponsePartialState
@@ -42,6 +43,7 @@ import eu.europa.ec.uilogic.config.NavigationType
 import eu.europa.ec.uilogic.config.NavigationType.PushRoute
 import eu.europa.ec.uilogic.navigation.DashboardScreens
 import eu.europa.ec.uilogic.navigation.IssuanceScreens
+import eu.europa.ec.uilogic.navigation.ModuleRoute
 import eu.europa.ec.uilogic.navigation.PresentationScreens
 import eu.europa.ec.uilogic.navigation.Screen
 import eu.europa.ec.corelogic.controller.IssueDocumentsPartialState
@@ -67,7 +69,9 @@ class PresentationLoadingViewModel(
 ) : LoadingViewModel() {
     private var handledTerminalState = false
 
-    private val logTag = javaClass.simpleName
+    private val presentationScope = currentPresentationScope()
+
+    private val logTag = "PresentationLoadingViewModel"
 
     fun resumeOpenId4VciWithAuthorization(uri: String) {
         interactor.resumeOpenId4VciWithAuthorization(uri)
@@ -137,10 +141,6 @@ class PresentationLoadingViewModel(
 
     override fun getCallerScreen(): Screen {
         return PresentationScreens.PresentationLoading
-    }
-
-    private fun getNextScreen(): String {
-        return PresentationScreens.PresentationSuccess.screenRoute
     }
 
     override fun getCancellableTimeout(): Duration = 5.toDuration(DurationUnit.SECONDS)
@@ -295,7 +295,20 @@ class PresentationLoadingViewModel(
                 error = null
             )
         }
-        doNavigation(PushRoute(getNextScreen()))
+        // Same teardown as onRedirect(), just with no URI to open: no later screen does it now,
+        // and a scope left open hands its replayed outcome to the next presentation.
+        cleanUpPresentation()
+        navigateToDashboard()
+    }
+
+    /** Leaves the presentation for the Dashboard, dropping the whole presentation flow from the back stack. */
+    private fun navigateToDashboard() {
+        doNavigation(
+            PushRoute(
+                route = DashboardScreens.Dashboard.screenRoute,
+                popUpToRoute = ModuleRoute.PresentationModule.route,
+            )
+        )
     }
 
     private fun onRedirect(uri: URI) {
@@ -325,10 +338,10 @@ class PresentationLoadingViewModel(
             if (initiatorScreen != null) {
                 doNavigation(NavigationType.PopTo(initiatorScreen))
             } else {
-                doNavigation(PushRoute(DashboardScreens.Dashboard.screenRoute))
+                navigateToDashboard()
             }
         } else {
-            doNavigation(PushRoute(DashboardScreens.Dashboard.screenRoute))
+            navigateToDashboard()
         }
     }
 
@@ -380,8 +393,8 @@ class PresentationLoadingViewModel(
             return
         }
 
-        // The refresh runs before navigation, as on the request screen: onRedirect() below tears
-        // down the presentation and clears the rWSCA PIN session that RwscaSecureArea.sign() needs,
+        // The refresh runs before navigation, as on the request screen: both exits below tear
+        // down the presentation and clear the rWSCA PIN session that RwscaSecureArea.sign() needs,
         // and a refresh reached from here can raise its own biometric prompt, which would be broken
         // UX after the user has navigated away. A failure is only logged — it must never disrupt an
         // already-completed presentation nor send the user back.
@@ -421,7 +434,7 @@ class PresentationLoadingViewModel(
 
     private fun cleanUpPresentation() {
         interactor.stopPresentation()
-        closePresentationScope()
+        closePresentationScope(presentationScope)
     }
 }
 

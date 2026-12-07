@@ -16,6 +16,7 @@
 package org.sprind.wallet.flags.models
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
@@ -27,6 +28,7 @@ import timber.log.Timber
 data class FeatureFlagOverrides(
     // will the ID change? do we need it at all?
     val id: String,
+    @Serializable(with = SkippingFeatureListSerializer::class)
     val features: List<FeatureFlagOverride>,
 )
 
@@ -44,9 +46,6 @@ interface FeatureFlagOverride {
     val version: Int
 
     val value: Any
-
-    // what is this one for?
-    val strategies: List<String>
 }
 
 /**
@@ -74,8 +73,8 @@ fun decodeFlagsFromString(flags: String): Map<String, FeatureFlag<*>> {
     // handle parsing errors
     val flags = try {
         flagFormatter.decodeFromString<List<FeatureFlagOverrides>>(flags)
-    } catch (cce: ClassCastException) {
-        Timber.e(cce, "Cannot parse invalid input to FeatureFlags: $flags")
+    } catch (e: SerializationException) {
+        Timber.e(e, "Cannot parse invalid input to FeatureFlags: $flags")
         return emptyMap()
     }
     // check for duplicate key entries

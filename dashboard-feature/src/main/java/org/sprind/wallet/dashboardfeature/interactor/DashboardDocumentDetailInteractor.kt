@@ -40,6 +40,8 @@ import java.time.ZoneId
 import org.sprind.wallet.commonfeature.interactor.RwscaInteractor
 import org.sprind.wallet.commonfeature.interactor.deleteDocumentWithRwscaCleanup
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import org.sprind.wallet.corelogic.model.ProviderInfo
 import java.util.Locale
 
 
@@ -69,6 +71,9 @@ sealed class DashboardDocumentDetailDeleteDocumentPartialState {
 interface DashboardDocumentDetailInteractor {
     fun getDocumentDetail(docId: String): Flow<DashboardDocumentDetailInteractorGetDocumentDetail>
     fun deleteDocument(documentId: String): Flow<DashboardDocumentDetailDeleteDocumentPartialState>
+
+    /** The provider from the issuer's registration certificate, fetched from the issuer; null when it has none. */
+    suspend fun resolveProvider(docId: String): ProviderInfo?
 }
 
 internal class DashboardDocumentDetailInteractorImpl(
@@ -77,10 +82,20 @@ internal class DashboardDocumentDetailInteractorImpl(
     private val logController: LogController,
     private val rwscaInteractor: RwscaInteractor,
 ) : DashboardDocumentDetailInteractor {
-    private val tag = this.javaClass.simpleName
+    private val tag = "DashboardDocumentDetailInteractor"
 
     private val genericErrorMsg
         get() = resourceProvider.genericErrorMessage()
+
+    override suspend fun resolveProvider(docId: String): ProviderInfo? =
+        try {
+            walletCoreDocumentsController.resolveIssuerProvider(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logController.w(tag) { "resolveProvider: ${e.localizedMessage}" }
+            null
+        }
 
     override fun getDocumentDetail(docId: String): Flow<DashboardDocumentDetailInteractorGetDocumentDetail> =
         flow {
@@ -139,7 +154,7 @@ internal class DashboardDocumentDetailInteractorImpl(
             val eaaCardData = if (document.toDocumentIdentifier().isPid) {
                 null
             } else {
-                document.toEaaCardData(Locale.getDefault())
+                document.toEaaCardData(Locale.getDefault(), providerName = null)
             }
             emit(
                 DashboardDocumentDetailInteractorGetDocumentDetail.Success(
@@ -201,7 +216,7 @@ internal class DashboardDocumentDetailInteractorImpl(
             val eaaCardData = if (documentIdentifier.isPid) {
                 null
             } else {
-                document.toEaaCardData(Locale.getDefault())
+                document.toEaaCardData(Locale.getDefault(), providerName = null)
             }
             emit(
                 DashboardDocumentDetailInteractorGetDocumentDetail.Success(

@@ -57,13 +57,16 @@ import eu.europa.ec.uilogic.component.wrap.WrapIcon
 import eu.europa.ec.uilogic.component.wrap.WrapImage
 import eu.europa.ec.uilogic.component.wrap.WrapText
 import org.sprind.wallet.cardreaderfeature.domain.CardScanStatus
+import org.sprind.wallet.cardreaderfeature.domain.NfcAntennaPosition
 import org.sprind.wallet.cardreaderfeature.ui.document.nfc.NfcScanReason
+import org.sprind.wallet.cardreaderfeature.ui.document.nfc.readyParagraph
 import org.sprind.wallet.resourceslogic.theme.values.ThemeTextStyles
 
 
 @Composable
 fun CardScanStatusSheetContent(
     status: CardScanStatus,
+    antennaPosition: NfcAntennaPosition,
     scanReason: NfcScanReason,
     readingProgress: Int?,
     onCancelClick: () -> Unit,
@@ -98,7 +101,11 @@ fun CardScanStatusSheetContent(
                 )
                 Text(
                     modifier = Modifier.fillMaxWidth(),
-                    text = scanStatusParagraph(status = status, scanReason = scanReason),
+                    text = scanStatusParagraph(
+                        status = status,
+                        antennaPosition = antennaPosition,
+                        scanReason = scanReason,
+                    ),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -248,12 +255,13 @@ private fun scanStatusTitle(status: CardScanStatus): String = stringResource(
 @Composable
 private fun scanStatusParagraph(
     status: CardScanStatus,
+    antennaPosition: NfcAntennaPosition,
     scanReason: NfcScanReason,
 ): String = stringResource(
     when (status) {
         CardScanStatus.READY,
         CardScanStatus.READY_AGAIN,
-        -> R.string.nfc_scanning_system_sheet_nfc_paragraph_start
+        -> antennaPosition.readyParagraph
         CardScanStatus.IN_PROGRESS -> R.string.nfc_scanning_system_sheet_nfc_paragraph_progress
         CardScanStatus.SUCCESS -> scanReason.successParagraph
         // A refused code goes back to its entry screen, so the read itself is what failed here.
@@ -284,6 +292,39 @@ private fun CardScanStatusReadyPreview() {
     PreviewTheme {
         CardScanStatusSheetContent(
             status = CardScanStatus.READY,
+            antennaPosition = NfcAntennaPosition.MIDDLE,
+            scanReason = NfcScanReason.EID_PIN,
+            readingProgress = null,
+            onCancelClick = {},
+            onContinueClick = {},
+            onRetryClick = {},
+        )
+    }
+}
+
+@ThemeModeWithGermanAndEnglishPreviews
+@Composable
+private fun CardScanStatusReadyTopPreview() {
+    PreviewTheme {
+        CardScanStatusSheetContent(
+            status = CardScanStatus.READY,
+            antennaPosition = NfcAntennaPosition.TOP,
+            scanReason = NfcScanReason.EID_PIN,
+            readingProgress = null,
+            onCancelClick = {},
+            onContinueClick = {},
+            onRetryClick = {},
+        )
+    }
+}
+
+@ThemeModeWithGermanAndEnglishPreviews
+@Composable
+private fun CardScanStatusReadyBottomPreview() {
+    PreviewTheme {
+        CardScanStatusSheetContent(
+            status = CardScanStatus.READY,
+            antennaPosition = NfcAntennaPosition.BOTTOM,
             scanReason = NfcScanReason.EID_PIN,
             readingProgress = null,
             onCancelClick = {},
@@ -299,6 +340,7 @@ private fun CardScanStatusReadyAgainPreview() {
     PreviewTheme {
         CardScanStatusSheetContent(
             status = CardScanStatus.READY_AGAIN,
+            antennaPosition = NfcAntennaPosition.MIDDLE,
             scanReason = NfcScanReason.EID_PIN,
             readingProgress = null,
             onCancelClick = {},
@@ -314,6 +356,7 @@ private fun CardScanStatusInProgressPreview() {
     PreviewTheme {
         CardScanStatusSheetContent(
             status = CardScanStatus.IN_PROGRESS,
+            antennaPosition = NfcAntennaPosition.MIDDLE,
             scanReason = NfcScanReason.EID_PIN,
             readingProgress = 42,
             onCancelClick = {},
@@ -329,6 +372,7 @@ private fun CardScanStatusSuccessPreview() {
     PreviewTheme {
         CardScanStatusSheetContent(
             status = CardScanStatus.SUCCESS,
+            antennaPosition = NfcAntennaPosition.MIDDLE,
             scanReason = NfcScanReason.EID_PIN,
             readingProgress = 100,
             onCancelClick = {},
@@ -344,6 +388,7 @@ private fun CardScanStatusFailedPreview() {
     PreviewTheme {
         CardScanStatusSheetContent(
             status = CardScanStatus.FAILED,
+            antennaPosition = NfcAntennaPosition.MIDDLE,
             scanReason = NfcScanReason.TRANSPORT_PIN,
             readingProgress = null,
             onCancelClick = {},

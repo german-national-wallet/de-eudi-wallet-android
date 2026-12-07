@@ -31,8 +31,9 @@ import eu.europa.ec.commonfeature.util.keyIsSignature
 import eu.europa.ec.commonfeature.util.parseKeyValueUi2
 import eu.europa.ec.corelogic.extension.getLocalizedClaimName
 import eu.europa.ec.corelogic.extension.identifier
-import eu.europa.ec.corelogic.extension.toSelectivelyDisclosableClaimPaths
+import eu.europa.ec.corelogic.extension.toEaaCardData
 import eu.europa.ec.corelogic.extension.toNamespacedPath
+import eu.europa.ec.corelogic.extension.toSelectivelyDisclosableClaimPaths
 import eu.europa.ec.corelogic.model.DisclosedDocumentDomain
 import eu.europa.ec.corelogic.model.DocumentIdentifier
 import eu.europa.ec.corelogic.model.isPid
@@ -98,7 +99,7 @@ sealed class DomainClaim {
 }
 
 class RequestTransformer {
-    private val logTag = javaClass.simpleName
+    private val logTag = "RequestTransformer"
     suspend fun transformToDomainItems(
         storageDocuments: List<IssuedDocument> = emptyList(),
         resourceProvider: ResourceProvider,
@@ -192,6 +193,11 @@ class RequestTransformer {
                 },
                 totalClaimsCount = disclosableLeaves.size,
                 docClaimsDomain = requestDocumentClaims.sortedBy { it.readableName.lowercase() },
+                eaaCardData = if (documentIdentifier.isPid) {
+                    null
+                } else {
+                    storageDocument.toEaaCardData(resourceProvider.getLocale(), providerName = null)
+                },
             )
         }
     }

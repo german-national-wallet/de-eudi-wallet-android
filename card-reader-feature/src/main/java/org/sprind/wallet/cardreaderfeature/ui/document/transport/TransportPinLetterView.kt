@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -40,7 +39,6 @@ import eu.europa.ec.uilogic.component.content.ContentHeaderConfig
 import eu.europa.ec.uilogic.component.preview.PreviewTheme
 import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPreviews
 import eu.europa.ec.uilogic.component.wrap.Banner
-import eu.europa.ec.uilogic.component.wrap.TextConfig
 import eu.europa.ec.uilogic.component.wrap.WrapImage
 import eu.europa.ec.uilogic.component.wrap.WrapModalBottomSheet
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.NoKnownPinFindTownHallBottomSheetContent
@@ -67,7 +65,6 @@ fun TransportPinLetterContent(
                 modifier = Modifier.fillMaxWidth(),
                 config = ContentHeaderConfig(
                     title = stringResource(R.string.eid_setup_transport_pin_intro_title),
-                    titleTextConfig = TextConfig(MaterialTheme.typography.titleLarge),
                 ),
             )
 

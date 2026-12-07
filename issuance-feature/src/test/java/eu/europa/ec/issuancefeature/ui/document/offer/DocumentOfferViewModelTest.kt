@@ -6,6 +6,8 @@ import eu.europa.ec.authenticationlogic.model.BiometricCrypto
 import eu.europa.ec.commonfeature.config.OfferUiConfig
 import eu.europa.ec.corelogic.di.WalletPresentationScope
 import eu.europa.ec.corelogic.di.closePresentationScope
+import eu.europa.ec.corelogic.di.currentPresentationScope
+import eu.europa.ec.issuancefeature.BuildConfig
 import eu.europa.ec.issuancefeature.interactor.document.DocumentOfferInteractor
 import eu.europa.ec.issuancefeature.interactor.document.IssueDocumentsInteractorPartialState
 import eu.europa.ec.issuancefeature.interactor.document.ResolveDocumentOfferInteractorPartialState
@@ -134,7 +136,7 @@ class DocumentOfferViewModelTest {
     fun tearDown() {
         // Close the presentation scope while the root scope is still open: its
         // close callback resolves RwscaPinSessionHolder from the root.
-        closePresentationScope()
+        closePresentationScope(currentPresentationScope())
         stopKoin()
         closeable.close()
     }
@@ -627,7 +629,7 @@ class DocumentOfferViewModelTest {
 
             // The authorization redirect brings the app back.
             subject.setEvent(Event.Init(deepLink = null))
-            subject.setEvent(Event.OnResumeIssuance("org.sprind.wallet.dev:/authorization?code=abc"))
+            subject.setEvent(Event.OnResumeIssuance("${BuildConfig.ISSUE_AUTHORIZATION_DEEPLINK}?code=abc"))
             issuanceState.tryEmit(IssueDocumentsInteractorPartialState.AwaitingConsent)
             coroutineRule.testScope.testScheduler.runCurrent()
             coroutineRule.testScope.testScheduler.advanceTimeBy(801)
@@ -683,7 +685,7 @@ class DocumentOfferViewModelTest {
             coroutineRule.testScope.testScheduler.runCurrent()
             assertNotNull(subject.viewState.value.error)
 
-            subject.setEvent(Event.OnResumeIssuance("org.sprind.wallet.dev:/authorization?code=abc"))
+            subject.setEvent(Event.OnResumeIssuance("${BuildConfig.ISSUE_AUTHORIZATION_DEEPLINK}?code=abc"))
             coroutineRule.testScope.testScheduler.runCurrent()
 
             assertNull(subject.viewState.value.error)

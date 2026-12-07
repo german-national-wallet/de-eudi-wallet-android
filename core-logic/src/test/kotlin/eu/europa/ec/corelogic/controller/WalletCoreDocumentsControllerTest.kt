@@ -140,12 +140,15 @@ class WalletCoreDocumentsControllerTest {
 
     private var pidConfigurationOverrides = PidConfigurationOverrides()
 
+    /** The PID issuer the controller sees; a test may switch it, as the debug config does at runtime. */
+    private var pidIssuerUrl = PID_ISSUER_URL
+
     private val subject: WalletCoreDocumentsController by lazy {
         WalletCoreDocumentsControllerImpl(
             resourceProvider = resourceProvider,
             eudiWallet = eudiWallet,
             walletCoreConfig = walletCoreConfig,
-            pidIssuerUrl = PID_ISSUER_URL,
+            pidIssuerUrlProvider = { pidIssuerUrl },
             authorizationHandler = mock(),
             hardwareKeyStorageController = hardwareKeyStorageController,
             appAttestationController = appAttestationController,
@@ -768,10 +771,7 @@ class WalletCoreDocumentsControllerTest {
                     "but was ${eaaConfig.clientAuthenticationType}",
                 eaaConfig.clientAuthenticationType is OpenId4VciManager.ClientAuthenticationType.AttestationBased
             )
-            assertEquals(
-                OpenId4VciManager.IssuanceProofProfile.ProofType.JWT_WITHOUT_KEY_ATTESTATION,
-                eaaConfig.issuanceProofProfile.preferenceOrder.first().proofType,
-            )
+            assertNonPidProofProfile(eaaConfig)
         }
 
     @Test
@@ -824,6 +824,40 @@ class WalletCoreDocumentsControllerTest {
                 "Expected the unknown EAA issuer's config to use None client auth, " +
                     "but was ${eaaConfig.clientAuthenticationType}",
                 eaaConfig.clientAuthenticationType is OpenId4VciManager.ClientAuthenticationType.None
+            )
+            assertNonPidProofProfile(eaaConfig)
+        }
+
+    /**
+     * EAA issuers get plain JWT proofs only (WD-5215): no proof type that would fetch a key
+     * attestation for a local EAA key may be in the profile, not even as a fallback.
+     */
+    private fun assertNonPidProofProfile(eaaConfig: OpenId4VciManager.Config) {
+        assertEquals(
+            listOf(OpenId4VciManager.IssuanceProofProfile.ProofType.JWT_WITHOUT_KEY_ATTESTATION),
+            eaaConfig.issuanceProofProfile.preferenceOrder.map { it.proofType },
+        )
+    }
+
+    @Test
+    fun `Given the PID issuer, its manager keeps the Etsi proof profile`() =
+        coroutineRule.runTest {
+            whenever(openId4VciManager.getIssuerMetadata(any()))
+                .thenReturn(Result.failure(IllegalStateException("stubbed metadata failure")))
+
+            subject.resolvePreferredPidConfigurations()
+
+            // The PID issuer has no static config here, so its manager is built from the
+            // fallback template, which carries the default Etsi profile. configForIssuer must
+            // leave that profile alone: PID issuance sends the rWSCA WTE as attestation proof.
+            val configCaptor = argumentCaptor<OpenId4VciManager.Config>()
+            verify(eudiWallet, atLeast(1)).createOpenId4VciManager(configCaptor.capture(), anyOrNull())
+            // configForIssuer's PID branch is the only one that sets an authorizationHandler;
+            // every non-PID issuer gets null.
+            val pidConfig = configCaptor.allValues.single { it.authorizationHandler != null }
+            assertEquals(
+                OpenId4VciManager.IssuanceProofProfile.Etsi,
+                pidConfig.issuanceProofProfile,
             )
         }
 
@@ -1048,86 +1082,16 @@ class WalletCoreDocumentsControllerTest {
 
     //region resolvePreferredPidConfigurationIds / resolvePreferredPidConfigurations
 
+
     @Test
-    fun `resolvePreferredPidConfigurationIds prefers beta mdoc and beta sd-jwt when both advertised`() {
-        val advertised = setOf(
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC_2_BETA,
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT,
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT_2_BETA,
-        )
+    fun `resolvePreferredPidConfigurationIds picks only the advertised format`() {
+        val advertised = setOf(WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC)
         val selected = WalletCoreDocumentsController.resolvePreferredPidConfigurationIds(advertised)
-        assertEquals(
-            setOf(
-                WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC_2_BETA,
-                WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT_2_BETA,
-            ),
-            selected,
-        )
+        assertEquals(setOf(WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC), selected)
     }
 
     @Test
-    fun `resolvePreferredPidConfigurationIds falls back to stable when beta not advertised`() {
-        val advertised = setOf(
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT,
-        )
-        val selected = WalletCoreDocumentsController.resolvePreferredPidConfigurationIds(advertised)
-        assertEquals(
-            setOf(
-                WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
-                WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT,
-            ),
-            selected,
-        )
-    }
-
-    @Test
-    fun `resolvePreferredPidConfigurationIds prefers beta for one format and stable for the other`() {
-        val advertised = setOf(
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT_2_BETA,
-        )
-        val selected = WalletCoreDocumentsController.resolvePreferredPidConfigurationIds(advertised)
-        assertEquals(
-            setOf(
-                WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
-                WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT_2_BETA,
-            ),
-            selected,
-        )
-    }
-
-    @Test
-    fun `resolvePreferredPidConfigurationIds returns empty when issuer advertises no known PID`() {
-        val advertised = setOf<CredentialConfigurationIdentifier>(
-            CredentialConfigurationIdentifier("some-other-credential")
-        )
-        val selected = WalletCoreDocumentsController.resolvePreferredPidConfigurationIds(advertised)
-        assertTrue(selected.isEmpty())
-    }
-
-    @Test
-    fun `resolvePreferredPidConfigurationIds is forward-compatible with a future _3-beta`() {
-        // Simulate adding a _3-beta by constructing a family inline. The algorithm
-        // picks the first advertised entry in preference order, so a _3-beta would
-        // be preferred over _2-beta when both are advertised — no other code changes.
-        val futureBeta = CredentialConfigurationIdentifier("pid-mso-mdoc_3-beta")
-        val family = listOf(
-            futureBeta,
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC_2_BETA,
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
-        )
-        val advertised = setOf(
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC_2_BETA,
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
-        )
-        val selected = family.firstOrNull { it in advertised }
-        assertEquals(WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC_2_BETA, selected)
-    }
-
-    @Test
-    fun `Given issuer advertises beta and stable, resolvePreferredPidConfigurations returns beta subset`() =
+    fun `Given issuer advertises both PID configurations, resolvePreferredPidConfigurations returns them`() =
         coroutineRule.runTest {
             val metadata = mock(CredentialIssuerMetadata::class.java)
             // CredentialConfiguration is a sealed interface and cannot be mocked,
@@ -1144,9 +1108,7 @@ class WalletCoreDocumentsControllerTest {
             whenever(metadata.credentialConfigurationsSupported).thenReturn(
                 mapOf(
                     WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC to mdoc,
-                    WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC_2_BETA to mdoc,
                     WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT to sdjwt,
-                    WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT_2_BETA to sdjwt,
                 )
             )
             whenever(openId4VciManager.getIssuerMetadata(any())).thenReturn(Result.success(metadata))
@@ -1156,8 +1118,8 @@ class WalletCoreDocumentsControllerTest {
             assertTrue(result is ResolvePreferredPidConfigurationsPartialState.Success)
             assertEquals(
                 setOf(
-                    WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC_2_BETA,
-                    WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT_2_BETA,
+                    WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
+                    WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT,
                 ),
                 (result as ResolvePreferredPidConfigurationsPartialState.Success).configurationIds,
             )
@@ -1195,46 +1157,17 @@ class WalletCoreDocumentsControllerTest {
         }
 
     @Test
-    fun `resolvePreferredPidConfigurationIds picks an override even when it is not advertised`() {
-        val override = CredentialConfigurationIdentifier("pid-mso-mdoc_3")
-        val advertised = setOf(
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC_2_BETA,
-            WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT_2_BETA,
-        )
-        val selected = WalletCoreDocumentsController.resolvePreferredPidConfigurationIds(
-            advertised = advertised,
-            mdocOverride = override,
-        )
-        assertEquals(
-            setOf(override, WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT_2_BETA),
-            selected,
-        )
-    }
-
-    @Test
-    fun `resolvePreferredPidConfigurationIds picks both overrides regardless of advertised`() {
-        val mdoc = CredentialConfigurationIdentifier("pid-mso-mdoc")
-        val sdJwt = CredentialConfigurationIdentifier("pid-sd-jwt_3")
-        val selected = WalletCoreDocumentsController.resolvePreferredPidConfigurationIds(
-            advertised = emptySet(),
-            mdocOverride = mdoc,
-            sdJwtOverride = sdJwt,
-        )
-        assertEquals(setOf(mdoc, sdJwt), selected)
-    }
-
-    @Test
     fun `Given both PID config overrides are set, resolvePreferredPidConfigurations returns them without fetching metadata`() =
         coroutineRule.runTest {
-            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_3", sdJwt = "pid-sd-jwt_3")
+            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_4", sdJwt = "pid-sd-jwt_4")
 
             val result = subject.resolvePreferredPidConfigurations()
 
             assertEquals(
                 ResolvePreferredPidConfigurationsPartialState.Success(
                     setOf(
-                        CredentialConfigurationIdentifier("pid-mso-mdoc_3"),
-                        CredentialConfigurationIdentifier("pid-sd-jwt_3"),
+                        CredentialConfigurationIdentifier("pid-mso-mdoc_4"),
+                        CredentialConfigurationIdentifier("pid-sd-jwt_4"),
                     )
                 ),
                 result,
@@ -1245,7 +1178,7 @@ class WalletCoreDocumentsControllerTest {
     @Test
     fun `Given only the mdoc override is set, resolvePreferredPidConfigurations combines it with the advertised sd-jwt`() =
         coroutineRule.runTest {
-            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_3")
+            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_4")
             val metadata = mock(CredentialIssuerMetadata::class.java)
             whenever(metadata.credentialConfigurationsSupported).thenReturn(
                 mapOf(
@@ -1260,7 +1193,7 @@ class WalletCoreDocumentsControllerTest {
             assertEquals(
                 ResolvePreferredPidConfigurationsPartialState.Success(
                     setOf(
-                        CredentialConfigurationIdentifier("pid-mso-mdoc_3"),
+                        CredentialConfigurationIdentifier("pid-mso-mdoc_4"),
                         WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT,
                     )
                 ),
@@ -1271,7 +1204,7 @@ class WalletCoreDocumentsControllerTest {
     @Test
     fun `Given only one override is set and metadata fetch fails, resolvePreferredPidConfigurations returns Failure`() =
         coroutineRule.runTest {
-            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_3")
+            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_4")
             whenever(openId4VciManager.getIssuerMetadata(any()))
                 .thenReturn(Result.failure(IllegalStateException("network down")))
 
@@ -1283,11 +1216,11 @@ class WalletCoreDocumentsControllerTest {
     @Test
     fun `Given a PID config override, getScopedDocuments marks that configuration as PID`() =
         coroutineRule.runTest {
-            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_3")
+            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_4")
             val metadata = mock(CredentialIssuerMetadata::class.java)
             whenever(metadata.credentialConfigurationsSupported).thenReturn(
                 mapOf(
-                    CredentialConfigurationIdentifier("pid-mso-mdoc_3") to pidMdocConfiguration,
+                    CredentialConfigurationIdentifier("pid-mso-mdoc_4") to pidMdocConfiguration,
                     CredentialConfigurationIdentifier("some-eaa") to eu.europa.ec.eudi.openid4vci.MsoMdocCredential(
                         credentialMetadata = null,
                         docType = "org.example.eaa",
@@ -1301,7 +1234,7 @@ class WalletCoreDocumentsControllerTest {
             assertTrue(result is FetchScopedDocumentsPartialState.Success)
             val isPidById = (result as FetchScopedDocumentsPartialState.Success).documents
                 .associate { it.configurationId to it.isPid }
-            assertEquals(mapOf("pid-mso-mdoc_3" to true, "some-eaa" to false), isPidById)
+            assertEquals(mapOf("pid-mso-mdoc_4" to true, "some-eaa" to false), isPidById)
         }
 
     @Test
@@ -1321,7 +1254,7 @@ class WalletCoreDocumentsControllerTest {
     fun `isPidOffer is true for an unknown configuration ID with a PID doctype from the PID issuer`() {
         assertTrue(
             WalletCoreDocumentsController.isPidOffer(
-                configurationId = CredentialConfigurationIdentifier("pid-mso-mdoc_3"),
+                configurationId = CredentialConfigurationIdentifier("pid-mso-mdoc_4"),
                 formatType = "eu.europa.ec.eudi.pid.1",
                 issuerId = PID_ISSUER_URL.trimEnd('/'),
                 knownPidConfigurationIds = WalletCoreDocumentsController.PIDS_ALL_CONFIGURATION_IDS,
@@ -1330,7 +1263,7 @@ class WalletCoreDocumentsControllerTest {
         )
         assertTrue(
             WalletCoreDocumentsController.isPidOffer(
-                configurationId = CredentialConfigurationIdentifier("pid-sd-jwt_3"),
+                configurationId = CredentialConfigurationIdentifier("pid-sd-jwt_4"),
                 formatType = "urn:eudi:pid:de:1",
                 issuerId = PID_ISSUER_URL,
                 knownPidConfigurationIds = WalletCoreDocumentsController.PIDS_ALL_CONFIGURATION_IDS,
@@ -1344,7 +1277,7 @@ class WalletCoreDocumentsControllerTest {
         assertEquals(
             false,
             WalletCoreDocumentsController.isPidOffer(
-                configurationId = CredentialConfigurationIdentifier("pid-mso-mdoc_3"),
+                configurationId = CredentialConfigurationIdentifier("pid-mso-mdoc_4"),
                 formatType = "eu.europa.ec.eudi.pid.1",
                 issuerId = "https://other.issuer.example.com",
                 knownPidConfigurationIds = WalletCoreDocumentsController.PIDS_ALL_CONFIGURATION_IDS,

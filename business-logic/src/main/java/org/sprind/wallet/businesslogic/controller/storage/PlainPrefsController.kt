@@ -28,7 +28,7 @@ import org.koin.core.annotation.Single
  * token rotation) must read or write lives here, because
  * [eu.europa.ec.businesslogic.controller.storage.EncryptedPrefsController] may be unreadable then.
  *
- * Nothing stored here is secret: only flags whose exposure or tampering gives an attacker nothing
+ * Nothing stored here is secret: only flags and timestamps whose exposure or tampering gives an attacker nothing
  * they could not already achieve with the same file access. Keep the surface minimal, so that
  * adding data to the plain store is a visible, reviewed decision.
  */
@@ -44,6 +44,15 @@ interface PlainPrefsController {
      * returns, so the writer may die right afterwards.
      */
     fun setBoolSync(key: String, value: Boolean)
+
+    /** @return the stored value, or null when [key] is unset. */
+    fun getLong(key: String): Long?
+
+    /** Writes asynchronously ([SharedPreferences.Editor.apply]). */
+    fun setLong(key: String, value: Long)
+
+    /** Writes synchronously ([SharedPreferences.Editor.commit]), see [setBoolSync]. */
+    fun setLongSync(key: String, value: Long)
 
     fun clear(key: String)
 }
@@ -64,6 +73,17 @@ class PlainPrefsControllerImpl(private val context: Context) : PlainPrefsControl
 
     override fun setBoolSync(key: String, value: Boolean) {
         prefs.edit(commit = true) { putBoolean(key, value) }
+    }
+
+    override fun getLong(key: String): Long? =
+        if (prefs.contains(key)) prefs.getLong(key, 0L) else null
+
+    override fun setLong(key: String, value: Long) {
+        prefs.edit { putLong(key, value) }
+    }
+
+    override fun setLongSync(key: String, value: Long) {
+        prefs.edit(commit = true) { putLong(key, value) }
     }
 
     override fun clear(key: String) {

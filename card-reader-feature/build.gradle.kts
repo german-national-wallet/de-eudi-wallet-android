@@ -19,6 +19,7 @@ dependencies {
     implementation(project(LibraryModule.Core.path))
     implementation(project(LibraryModule.NetworkLogic.path))
     implementation(libs.ausweiss.sdk)
+    testImplementation(libs.androidx.compose.ui.test)
 }
 
 excludeFromKoverReport(

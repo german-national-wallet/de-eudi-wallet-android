@@ -45,10 +45,15 @@ import eu.europa.ec.uilogic.component.wrap.ButtonConfig
 import eu.europa.ec.uilogic.component.wrap.ButtonType
 import eu.europa.ec.uilogic.component.wrap.WrapButton
 import eu.europa.ec.uilogic.component.wrap.WrapTextField
+import eu.europa.ec.uilogic.extension.applyTestTag
+import eu.europa.ec.uilogic.extension.exposeTestTagsAsResourceId
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.onEach
 import org.sprind.wallet.uilogic.component.ContentTemplateBody
 import org.sprind.wallet.uilogic.component.ContentTemplateConfig
+
+/** Test tag of the PID provider host field, for the UI automation robots. */
+const val DEBUG_CONFIG_PID_PROVIDER_URL_FIELD = "debugConfigPidProviderUrlField"
 
 @Composable
 fun DebugConfigScreen(
@@ -166,7 +171,10 @@ private fun Content(
                         onValueChange = onPidProviderUrlChanged,
                         label = { Text(stringResource(R.string.settings_debug_config_input_pid_provider)) },
                         placeholder = { Text(stringResource(R.string.settings_debug_config_input_pid_provider_placeholder)) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .exposeTestTagsAsResourceId()
+                            .applyTestTag(DEBUG_CONFIG_PID_PROVIDER_URL_FIELD),
                     )
 
                     WrapButton(

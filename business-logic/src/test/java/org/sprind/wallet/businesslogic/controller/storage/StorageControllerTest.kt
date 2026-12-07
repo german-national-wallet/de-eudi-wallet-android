@@ -16,8 +16,11 @@
 
 package org.sprind.wallet.businesslogic.controller.storage
 
+import android.content.Context
+import android.security.keystore.UserNotAuthenticatedException
 import eu.europa.ec.businesslogic.controller.storage.EncryptedPrefsController
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mock
@@ -25,6 +28,7 @@ import org.mockito.Mockito.mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.sprind.wallet.businesslogic.controller.storage.AppDataCompatibility
 import org.sprind.wallet.businesslogic.controller.storage.CURRENT_APP_DATA_VERSION
@@ -77,7 +81,33 @@ class StorageControllerTest {
         assertEquals(testAppDataVersion - 1, persistedAppDataVersion.value)
     }
 
+    @Test
+    fun `requireAccessible throws Locked after the auth window has expired`() {
+        val locked = makeLockedPrefsController()
+        val controller = StorageControllerImpl(mock(Context::class.java), locked.first)
+
+        assertThrows(EncryptedPrefsUnavailableException.Locked::class.java) {
+            controller.requireAccessible()
+        }
+    }
+
+    @Test
+    fun `onInitializeStorage that failed as Locked runs again once unlocked`() {
+        val (prefs, isLocked) = makeLockedPrefsController()
+        val controller = StorageControllerImpl(mock(Context::class.java), prefs)
+
+        assertThrows(EncryptedPrefsUnavailableException.Locked::class.java) {
+            controller.onInitializeStorage()
+        }
+        isLocked.value = false
+        controller.onInitializeStorage()
+
+        verify(prefs).setInt(AppDataCompatibility.PREF_KEY, CURRENT_APP_DATA_VERSION)
+    }
+
     class IntBox(var value: Int?)
+
+    class BoolBox(var value: Boolean)
 
     companion object {
         /**
@@ -98,6 +128,19 @@ class StorageControllerTest {
                 null
             }.whenever(result).setInt(eq(AppDataCompatibility.PREF_KEY), any())
             return result
+        }
+
+        /** Prefs that throw Locked while the returned flag is true, then behave like an empty store. */
+        fun makeLockedPrefsController(): Pair<EncryptedPrefsController, BoolBox> {
+            val isLocked = BoolBox(true)
+            val result = mock(EncryptedPrefsController::class.java)
+            whenever(result.getInt(any(), any())).thenAnswer {
+                if (isLocked.value) {
+                    throw EncryptedPrefsUnavailableException.Locked(UserNotAuthenticatedException())
+                }
+                AppDataCompatibility.NOT_INITIALIZED_VERSION
+            }
+            return result to isLocked
         }
     }
 

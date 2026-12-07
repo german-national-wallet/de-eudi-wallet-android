@@ -23,7 +23,10 @@ import eu.europa.ec.corelogic.controller.DeleteAllDocumentsPartialState
 import eu.europa.ec.corelogic.controller.WalletCoreDocumentsController
 import eu.europa.ec.testlogic.extension.runTest
 import eu.europa.ec.testlogic.rule.CoroutineTestRule
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -113,6 +116,30 @@ class WalletRevocationHandlerTest {
         verify(notificationManager, never()).postRevocationNotification()
         verify(documentsController, never()).wipeAllDocuments()
     }
+
+    @Test
+    fun `lockWallet finishes the wipe when the caller is cancelled midway`() =
+        coroutineRule.runTest {
+            whenever(store.isRevoked()).thenReturn(false)
+            val wipeStarted = CompletableDeferred<Unit>()
+            val releaseWipe = CompletableDeferred<Unit>()
+            whenever(documentsController.wipeAllDocuments()).thenReturn(
+                flow {
+                    wipeStarted.complete(Unit)
+                    releaseWipe.await()
+                    emit(DeleteAllDocumentsPartialState.Success)
+                }
+            )
+
+            val caller = launch { handler.lockWallet() }
+            wipeStarted.await()
+            caller.cancel()
+            releaseWipe.complete(Unit)
+            caller.join()
+
+            verify(hardwareKeyStorageController).removeWalletRegistrationIds()
+            verify(activityLogRepository).clear()
+        }
 
     @Test
     fun `a failing notification does not stop the wipe`() = coroutineRule.runTest {

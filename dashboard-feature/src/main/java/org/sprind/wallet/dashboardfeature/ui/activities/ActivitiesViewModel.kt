@@ -90,7 +90,7 @@ class ActivitiesViewModel(
             ActivitiesEvent.HowToUseClicked -> setEffect {
                 ActivitiesEffect.OpenWebPage(
                     SettingsWebPageRoute(
-                        url = configLogic.settingsLinks.faqAndSupport.forLocale(resourceProvider.getLocale()),
+                        url = configLogic.helpLinks.firstSteps.forLocale(resourceProvider.getLocale()),
                         titleRes = R.string.activities_overview_sec_button,
                     )
                 )

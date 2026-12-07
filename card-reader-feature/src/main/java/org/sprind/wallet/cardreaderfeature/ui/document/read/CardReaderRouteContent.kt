@@ -37,19 +37,21 @@ import org.sprind.wallet.cardreaderfeature.domain.CardReaderRoute
 import org.sprind.wallet.cardreaderfeature.domain.isNfcPrompt
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.CanBottomSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.CardPinLetterInfoSheetContent
+import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.CredentialAttributesSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.EidFunctionInfoSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.NewPinInfoSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.NoKnownPinFindTownHallBottomSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.can.CanSuccessView
 import org.sprind.wallet.cardreaderfeature.ui.document.can.EidPinBlockedView
 import org.sprind.wallet.cardreaderfeature.ui.document.consent.ConsentView
+import org.sprind.wallet.cardreaderfeature.ui.document.issuance.IssuanceConsentView
 import org.sprind.wallet.cardreaderfeature.ui.document.newpin.NewPinSetInfoView
 import org.sprind.wallet.cardreaderfeature.ui.document.nfc.CardScanConfig
 import org.sprind.wallet.cardreaderfeature.ui.document.nfc.CardScanView
 import org.sprind.wallet.cardreaderfeature.ui.document.nfc.NfcActivationView
 import org.sprind.wallet.cardreaderfeature.ui.document.nfc.NfcScanPromptView
 import org.sprind.wallet.cardreaderfeature.ui.document.nfc.NfcScanReason
-import org.sprind.wallet.cardreaderfeature.ui.document.onboarding.NoPinLetterInfoView
+import org.sprind.wallet.cardreaderfeature.ui.document.onboarding.CitizenOfficeInfoView
 import org.sprind.wallet.cardreaderfeature.ui.document.onboarding.OnboardingCardView
 import org.sprind.wallet.cardreaderfeature.ui.document.onboarding.OnboardingPinView
 import org.sprind.wallet.cardreaderfeature.ui.document.onboarding.ProgressStepsView
@@ -60,8 +62,6 @@ import org.sprind.wallet.cardreaderfeature.ui.document.read.Event.OnNewPinUpdate
 import org.sprind.wallet.cardreaderfeature.ui.document.read.Event.OnPinUpdate
 import org.sprind.wallet.cardreaderfeature.ui.document.read.Event.OnTransportPinUpdate
 import org.sprind.wallet.cardreaderfeature.ui.document.transport.TransportPinLetterContent
-import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.CredentialAttributesSheetContent
-import org.sprind.wallet.cardreaderfeature.ui.document.issuance.IssuanceConsentView
 import org.sprind.wallet.uilogic.component.CodeEntryBody
 import java.util.Locale
 
@@ -95,9 +95,8 @@ internal fun CardReaderRouteScreen(
             modifier = Modifier.fillMaxSize().padding(top = SPACING_MEDIUM.dp),
             nfcScanReason = route.toNfcScanReason(),
             bottomCardSheetConfig = state.bottomSheetConfig(bottomSheetState, onEventSend),
-            onCustomerServiceCallButtonClick = {
-                onEventSend(Event.OnCustomerServiceCallButtonClick)
-            }
+            antennaPosition = state.nfcAntennaPosition,
+            onFirstStepsClick = { onEventSend(Event.OnFirstStepsClick) }
         )
         return
     }
@@ -254,8 +253,16 @@ internal fun CardReaderRouteScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        CardReaderRoute.NO_PIN_LETTER_INFO -> NoPinLetterInfoView(
-            modifier = Modifier.fillMaxSize()
+        CardReaderRoute.NO_CARD_INFO -> CitizenOfficeInfoView(
+            modifier = Modifier.fillMaxSize(),
+            titleRes = R.string.pid_issuance_no_card_available_info_title,
+            bodyRes = R.string.pid_issuance_no_card_available_info_paragraph,
+        )
+
+        CardReaderRoute.NO_PIN_LETTER_INFO -> CitizenOfficeInfoView(
+            modifier = Modifier.fillMaxSize(),
+            titleRes = R.string.pid_issuance_no_letter_forgot_info_title,
+            bodyRes = R.string.pid_issuance_no_letter_forgot_info_paragraph,
         )
 
         CardReaderRoute.TRANSPORT_PIN_LETTER -> TransportPinLetterContent(
@@ -268,19 +275,16 @@ internal fun CardReaderRouteScreen(
 
         CardReaderRoute.CONSENT -> ConsentView(
             modifier = Modifier.fillMaxSize().padding(top = SPACING_MEDIUM.dp),
-            claimLabels = pidClaimLabels(),
-            bottomCardSheetConfig = state.bottomSheetConfig(bottomSheetState, onEventSend),
-            onSetCardPinButtonClick = { onEventSend(Event.TransportPinLetter) },
-            onSearchCitizenOfficeButtonClick = {
-                onEventSend(Event.OnSearchCitizenOfficeButtonClick(locale))
-            },
-            onIssuerTitleClick = { onEventSend(Event.OnIssuerInformationClick) }
+            claimLabels = state.eidConsent?.attributeLabels.orEmpty().map { stringResource(it) },
+            providerName = state.eidConsent?.certificate?.subjectName,
+            onIssuerTitleClick = { onEventSend(Event.OnIssuerInformationClick) },
         )
 
         CardReaderRoute.ISSUANCE_CONSENT -> {
             IssuanceConsentView(
                 modifier = Modifier.fillMaxSize().padding(top = SPACING_MEDIUM.dp),
-                issuerName = stringResource(R.string.__variable_text_pid_issuer_var_issuer_name),
+                issuerName = state.pidProvider?.name
+                    ?: stringResource(R.string.__variable_text_pid_service_provider_var_issuer_name),
                 onShowCredentialDataClick = { onEventSend(Event.OnCredentialDetailsClick) },
                 onIssuerClick = { onEventSend(Event.OnIssuerInformationClick) },
             )
@@ -295,22 +299,6 @@ internal fun CardReaderRouteScreen(
         else -> error("Unhandled non-NFC card reader route: $route")
     }
 }
-
-@Composable
-private fun pidClaimLabels(): List<String> = listOf(
-    stringResource(R.string.pid_issuance_data_consent_label_name),
-    stringResource(R.string.pid_issuance_data_consent_label_birth_name),
-    stringResource(R.string.pid_issuance_data_consent_label_first_names),
-    stringResource(R.string.pid_issuance_data_consent_label_title),
-    stringResource(R.string.pid_issuance_data_consent_label_artist_name),
-    stringResource(R.string.pid_issuance_data_consent_label_address),
-    stringResource(R.string.pid_issuance_data_consent_label_nationality),
-    stringResource(R.string.pid_issuance_data_consent_label_birth_date),
-    stringResource(R.string.pid_issuance_data_consent_label_place_of_birth),
-    stringResource(R.string.pid_issuance_data_consent_label_document_type),
-    stringResource(R.string.pid_presentation_data_consent_label_issuing_country),
-    stringResource(R.string.pid_issuance_data_consent_label_expire_date),
-)
 
 private val TRANSPORT_PIN_LETTER_HEIGHT = 94.dp
 

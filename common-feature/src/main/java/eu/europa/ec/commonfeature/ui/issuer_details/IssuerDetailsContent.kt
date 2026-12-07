@@ -15,9 +15,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -25,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import eu.europa.ec.commonfeature.model.DocumentType
+import eu.europa.ec.commonfeature.ui.issuer_details.model.EidCertificateDetails
 import eu.europa.ec.commonfeature.ui.issuer_details.model.IssuerInfo
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.resourceslogic.theme.values.ThemeColors
@@ -51,6 +54,10 @@ import eu.europa.ec.uilogic.component.wrap.WrapImage
 import eu.europa.ec.uilogic.component.wrap.WrapText
 import eu.europa.ec.uilogic.extension.openUrl
 import org.sprind.wallet.resourceslogic.theme.values.ThemeTextStyles
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,11 +69,14 @@ fun IssuerDetailsContent(
     ContentScreen(
         onBack = { viewModel.setEvent(Event.Pop) },
         stickyBottom = { padding ->
-            IssuerDetailsStickyButton(
-                modifier = Modifier.padding(padding),
-                documentType = state.issuerData.documentType,
-                onClick = { viewModel.setEvent(Event.Report) }
-            )
+            // An eID certificate names no one a problem could be reported to.
+            if (state.issuerData.eidCertificate == null) {
+                IssuerDetailsStickyButton(
+                    modifier = Modifier.padding(padding),
+                    documentType = state.issuerData.documentType,
+                    onClick = { viewModel.setEvent(Event.Report) }
+                )
+            }
         },
     ) { paddingValues ->
         IssuerDetailsBody(
@@ -130,9 +140,83 @@ private fun IssuerDetailsBody(
             )
         )
 
-        IssuerLogo(issuerData)
-        IssuerDetailsItems(issuerData, onEvent)
+        val eidCertificate = issuerData.eidCertificate
+        if (eidCertificate != null) {
+            EidCertificateItems(name = issuerData.issuerName, certificate = eidCertificate)
+        } else {
+            IssuerLogo(issuerData)
+            IssuerDetailsItems(issuerData, onEvent)
+        }
     }
+}
+
+/** The eID service provider, the certificate issuer vouching for it, and the bodies overseeing it. */
+@Composable
+private fun EidCertificateItems(name: String, certificate: EidCertificateDetails) {
+    IssuerDetailItem(
+        leadingIcon = AppIcons.Building,
+        label = stringResource(R.string.pid_issuance_data_consent_issuer_label_name),
+        value = name,
+    )
+    certificate.subjectUrl?.let {
+        IssuerDetailItem(
+            leadingIcon = AppIcons.Globe,
+            label = stringResource(R.string.pid_issuance_data_consent_issuer_label_website),
+            value = it,
+        )
+    }
+    IssuerDetailItem(
+        leadingIcon = AppIcons.Event,
+        label = stringResource(R.string.pid_issuance_data_consent_issuer_label_certifacte_valid),
+        value = certificate.validity(),
+    )
+
+    SectionTitle(stringResource(R.string.pid_issuance_data_consent_issuer_title_2))
+    IssuerDetailItem(
+        leadingIcon = AppIcons.Balance,
+        label = stringResource(R.string.pid_issuance_data_consent_issuer_label_name_2),
+        value = certificate.issuerName,
+    )
+    certificate.issuerUrl?.let {
+        IssuerDetailItem(
+            leadingIcon = AppIcons.Globe,
+            label = stringResource(R.string.pid_issuance_data_consent_issuer_label_website),
+            value = it,
+        )
+    }
+
+    if (certificate.termsOfUsage.isNotBlank()) {
+        SectionTitle(stringResource(R.string.pid_issuance_data_consent_issuer_headline_3))
+        WrapText(
+            text = certificate.termsOfUsage,
+            textConfig = TextConfig(
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = Int.MAX_VALUE,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    WrapText(
+        text = text,
+        textConfig = TextConfig(
+            style = MaterialTheme.typography.labelLarge,
+            color = ThemeColors.onBackgroundVariant,
+        ),
+    )
+}
+
+/** The span the provider's authorization holds, as dates in the user's locale. */
+@Composable
+private fun EidCertificateDetails.validity(): String {
+    val locale = LocalConfiguration.current.locales[0]
+    val formatter = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale) }
+    fun format(epochMillis: Long) =
+        formatter.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
+    return "${format(validFromEpochMillis)} – ${format(validUntilEpochMillis)}"
 }
 
 @Composable
@@ -162,13 +246,7 @@ private fun IssuerLogo(issuerData: IssuerInfo) {
 
 @Composable
 private fun IssuerDetailsItems(issuerData: IssuerInfo, onEvent: (Event) -> Unit) {
-    IssuerDetailItem(
-        leadingIcon = AppIcons.Building,
-        label = stringResource(issuerData.documentType.issuerDetailsStrings().labelName),
-        value = issuerData.issuerName
-    )
-
-    issuerData.optionalDetails().forEach { item ->
+    issuerData.detailItems().forEach { item ->
         IssuerDetailItem(
             leadingIcon = item.leadingIcon,
             label = stringResource(item.labelRes),
@@ -245,71 +323,50 @@ private data class IssuerDetailUiItem(
 private data class IssuerDetailsStrings(
     val title: Int,
     val secButton: Int,
-    val labelName: Int,
 )
 
 private fun DocumentType.issuerDetailsStrings(): IssuerDetailsStrings = when (this) {
     DocumentType.PID -> IssuerDetailsStrings(
         title = R.string.pid_issuance_data_consent_issuer_title,
         secButton = R.string.pid_issuance_data_consent_issuer_sec_button,
-        labelName = R.string.pid_issuance_data_consent_issuer_label_name,
     )
 
     DocumentType.EAA -> IssuerDetailsStrings(
         title = R.string.eaa_issuance_eaa_info_issuer_title,
         secButton = R.string.eaa_issuance_eaa_info_issuer_sec_button,
-        labelName = R.string.eaa_issuance_eaa_info_issuer_label_name,
     )
 }
 
-/** The rows shown below "Name"; PID and EAA show different sets of fields, not just different labels. */
-private fun IssuerInfo.optionalDetails(): List<IssuerDetailUiItem> =
-    when (documentType) {
-        DocumentType.PID -> listOf(
-            IssuerDetailUiItem(
-                leadingIcon = AppIcons.Flag,
-                labelRes = R.string.pid_issuance_data_consent_issuer_label_address,
-                value = address
-            ),
-            IssuerDetailUiItem(
-                leadingIcon = AppIcons.EmailGlobe,
-                labelRes = R.string.pid_issuance_data_consent_issuer_label_email,
-                value = email
-            ),
-            IssuerDetailUiItem(
-                leadingIcon = AppIcons.Shield,
-                labelRes = R.string.pid_issuance_data_consent_issuer_label_privacy,
-                value = privacyPolicy,
-                trailingIcon = AppIcons.OpenNew,
-                clickEvent = Event.PrivacyPolicyPressed,
-            ),
-            IssuerDetailUiItem(
-                leadingIcon = AppIcons.Store,
-                labelRes = R.string.pid_issuance_data_consent_issuer_label_certifacte_valid,
-                value = certificateValidUntil
-            ),
-        )
-
-        DocumentType.EAA -> listOf(
-            IssuerDetailUiItem(
-                leadingIcon = AppIcons.Flag,
-                labelRes = R.string.eaa_inspection_eaa_issuer_label_country,
-                value = country
-            ),
-            IssuerDetailUiItem(
-                leadingIcon = AppIcons.Shield,
-                labelRes = R.string.eaa_issuance_eaa_info_issuer_label_privacy,
-                value = privacyPolicy,
-                trailingIcon = AppIcons.OpenNew,
-                clickEvent = Event.PrivacyPolicyPressed,
-            ),
-            IssuerDetailUiItem(
-                leadingIcon = AppIcons.CharacterWholeNumber,
-                labelRes = R.string.eaa_inspection_eaa_issuer_label_id,
-                value = identificationNumber
-            ),
-        )
-    }
+/** The provider as its registration certificate states it; the same rows for PID and EAA, as on iOS. */
+private fun IssuerInfo.detailItems(): List<IssuerDetailUiItem> = listOf(
+    IssuerDetailUiItem(
+        leadingIcon = AppIcons.Store,
+        labelRes = R.string.pid_issuance_data_consent_label_trade_name,
+        value = issuerName,
+    ),
+    IssuerDetailUiItem(
+        leadingIcon = AppIcons.Balance,
+        labelRes = R.string.pid_issuance_data_consent_label_legal_name,
+        value = legalName,
+    ),
+    IssuerDetailUiItem(
+        leadingIcon = AppIcons.CharacterWholeNumber,
+        labelRes = R.string.pid_issuance_data_consent_label_identifier,
+        value = identifier,
+    ),
+    IssuerDetailUiItem(
+        leadingIcon = AppIcons.Globe,
+        labelRes = R.string.pid_issuance_data_consent_label_country,
+        value = country,
+    ),
+    IssuerDetailUiItem(
+        leadingIcon = AppIcons.Help,
+        labelRes = R.string.pid_issuance_data_consent_label_support_uri,
+        value = supportUri,
+        trailingIcon = AppIcons.OpenNew,
+        clickEvent = Event.SupportPressed,
+    ),
+)
 
 @SuppressLint("ViewModelConstructorInComposable")
 @ThemeModeWithGermanAndEnglishPreviews
@@ -317,13 +374,39 @@ private fun IssuerInfo.optionalDetails(): List<IssuerDetailUiItem> =
 private fun IssuerDetailScreenPidPreview() {
     val vm = IssuerDetailsViewModel(
         issuerInfo = IssuerInfo(
-            address = "Kommandantenstraße 18 10969 Berlin",
-            issuerName = "Bundesdruckerei",
-            email = "info@bdr.de",
-            privacyPolicy = "bundesdruckerei.de/de/datenschutz",
-            certificateValidUntil = "23.05.2030",
+            issuerName = "Bundesdruckerei GmbH",
+            legalName = "Bundesdruckerei GmbH",
+            identifier = "DP:DE-du-f553fd5845a0ee9c936c1ac60af8cad8479627a3",
+            country = "DE",
+            supportUri = "https://www.bundesdruckerei.de/de/support",
             imageRes = R.drawable.bundesdruckerei_logo_squared,
             documentType = DocumentType.PID,
+        )
+    )
+    PreviewTheme {
+        IssuerDetailsContent(
+            navController = NavController(LocalContext.current),
+            viewModel = vm,
+        )
+    }
+}
+
+@SuppressLint("ViewModelConstructorInComposable")
+@ThemeModeWithGermanAndEnglishPreviews
+@Composable
+private fun IssuerDetailScreenEidCertificatePreview() {
+    val vm = IssuerDetailsViewModel(
+        issuerInfo = IssuerInfo(
+            issuerName = "Bundesdruckerei GmbH",
+            documentType = DocumentType.PID,
+            eidCertificate = EidCertificateDetails(
+                subjectUrl = "https://www.bundesdruckerei.de",
+                issuerName = "D-Trust GmbH",
+                issuerUrl = "https://www.d-trust.net",
+                termsOfUsage = "Der Landesbeauftragte für Datenschutz und Informationsfreiheit\nGeorgstraße 122-124\n27570 Bremerhaven",
+                validFromEpochMillis = 1_767_225_600_000,
+                validUntilEpochMillis = 1_798_675_200_000,
+            ),
         )
     )
     PreviewTheme {
@@ -341,9 +424,10 @@ private fun IssuerDetailScreenEaaPreview() {
     val vm = IssuerDetailsViewModel(
         issuerInfo = IssuerInfo(
             issuerName = "University XY",
-            country = "Germany",
-            privacyPolicy = "university-xy.de/privacy",
-            identificationNumber = "1234675690878ioi8uw",
+            legalName = "University XY e.V.",
+            identifier = "NTRDE-1234675690878",
+            country = "DE",
+            supportUri = "https://university-xy.de/contact",
             documentType = DocumentType.EAA,
         )
     )

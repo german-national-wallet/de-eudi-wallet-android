@@ -22,8 +22,6 @@ import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.analyticslogic.interceptor.HttpTelemetryInterceptor
 import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.businesslogic.controller.log.LogController
-import eu.europa.ec.networklogic.repository.WalletAttestationRepository
-import eu.europa.ec.networklogic.repository.WalletAttestationRepositoryImpl
 import org.sprind.wallet.networklogic.common.HeaderInterceptor
 import org.sprind.wallet.networklogic.common.HttpFailureInterceptor
 import org.sprind.wallet.networklogic.common.HttpMessageSigningApiFactory
@@ -296,9 +294,3 @@ fun provideOpenId4VciVpKtorHttpClient(
         }
     }
 }
-
-@Single
-fun provideWalletAttestationRepository(
-    @OpenId4VciVp httpClient: HttpClient,
-): WalletAttestationRepository =
-    WalletAttestationRepositoryImpl(httpClient)

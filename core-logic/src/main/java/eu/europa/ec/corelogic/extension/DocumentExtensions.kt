@@ -19,6 +19,7 @@ package eu.europa.ec.corelogic.extension
 import eu.europa.ec.eudi.wallet.document.Document
 import eu.europa.ec.eudi.wallet.document.metadata.IssuerMetadata
 import eu.europa.ec.businesslogic.extension.getLocalizedValue
+import java.net.URI
 import java.util.Locale
 
 fun Document.localizedIssuerMetadata(locale: Locale): IssuerMetadata.Display? {
@@ -29,3 +30,14 @@ fun Document.localizedIssuerMetadata(locale: Locale): IssuerMetadata.Display? {
         valueExtractor = { it }
     )
 }
+
+/** The issuer's localized display name stored with the document, falling back to its host. */
+fun Document.localizedIssuerName(locale: Locale): String =
+    issuerMetadata?.issuerDisplay.getLocalizedValue(
+        userLocale = locale,
+        fallback = null,
+        localeExtractor = { it.locale },
+        valueExtractor = { it.name }
+    ) ?: issuerMetadata?.credentialIssuerIdentifier
+        ?.let { runCatching { URI(it).host }.getOrNull() }
+        .orEmpty()

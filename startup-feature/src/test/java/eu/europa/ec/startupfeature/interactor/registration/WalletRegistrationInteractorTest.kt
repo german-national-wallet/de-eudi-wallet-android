@@ -28,9 +28,12 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.mockito.kotlin.verifyNoInteractions
 import org.sprind.wallet.analyticslogic.controller.Telemetry
+import org.sprind.wallet.authenticationlogic.controller.storage.MdvmRegistrationStorageController
 import org.sprind.wallet.businesslogic.controller.crypto.CryptoError
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.commonfeature.interactor.MdvmInteractor
@@ -59,6 +62,9 @@ class WalletRegistrationInteractorTest {
     private lateinit var mdvmInteractor: MdvmInteractor
 
     @Mock
+    private lateinit var mdvmRegistrationStorageController: MdvmRegistrationStorageController
+
+    @Mock
     private lateinit var walletRevocationStore: WalletRevocationStore
 
     @Mock
@@ -78,6 +84,7 @@ class WalletRegistrationInteractorTest {
             appAttestationController = appAttestationController,
             walletRegistrationStorageController = walletRegistrationStorageController,
             mdvmInteractor = mdvmInteractor,
+            mdvmRegistrationStorageController = mdvmRegistrationStorageController,
             walletRevocationStore = walletRevocationStore,
             telemetry = telemetry,
         )
@@ -251,4 +258,75 @@ class WalletRegistrationInteractorTest {
             awaitComplete()
         }
     }
+
+    @Test
+    fun `drops the MDVM registration and registers again when the wallet backend key is already registered`() = runTest {
+        whenever(mdvmInteractor.mdvmRegistration()).thenReturn(ApiResult.Success(mdvmRegistration))
+        whenever(appAttestationController.registerWallet()).thenReturn(
+            flowOf(keyAlreadyRegistered),
+            flowOf(WalletRegistrationPartialState.Success),
+        )
+
+        subject.registerWallet().test {
+            assertEquals(WalletInitialRegistrationPartialState.Success, awaitItem())
+            awaitComplete()
+        }
+        verify(mdvmRegistrationStorageController).clearMdvmRegistration()
+        verify(appAttestationController, times(2)).registerWallet()
+    }
+
+    @Test
+    fun `fails instead of retrying again when the wallet backend key is still already registered`() = runTest {
+        whenever(mdvmInteractor.mdvmRegistration()).thenReturn(ApiResult.Success(mdvmRegistration))
+        whenever(appAttestationController.registerWallet()).thenReturn(flowOf(keyAlreadyRegistered))
+
+        subject.registerWallet().test {
+            val failure = awaitItem() as WalletInitialRegistrationPartialState.Failure
+
+            assertEquals("KEY_ALREADY_REGISTERED", failure.backendErrorCode)
+            awaitComplete()
+        }
+        verify(mdvmRegistrationStorageController).clearMdvmRegistration()
+        verify(appAttestationController, times(2)).registerWallet()
+    }
+
+    @Test
+    fun `drops the MDVM registration and registers again when the MDVM account is not found`() = runTest {
+        whenever(mdvmInteractor.mdvmRegistration()).thenReturn(
+            ApiResult.Failure(accountNotFound),
+            ApiResult.Success(mdvmRegistration),
+        )
+        whenever(appAttestationController.registerWallet())
+            .thenReturn(flowOf(WalletRegistrationPartialState.Success))
+
+        subject.registerWallet().test {
+            assertEquals(WalletInitialRegistrationPartialState.Success, awaitItem())
+            awaitComplete()
+        }
+        verify(mdvmRegistrationStorageController).clearMdvmRegistration()
+        verify(mdvmInteractor, times(2)).mdvmRegistration()
+    }
+
+    @Test
+    fun `fails instead of retrying again when the MDVM account is still not found`() = runTest {
+        whenever(mdvmInteractor.mdvmRegistration()).thenReturn(ApiResult.Failure(accountNotFound))
+
+        subject.registerWallet().test {
+            val failure = awaitItem() as WalletInitialRegistrationPartialState.Failure
+
+            assertEquals("ACCOUNT_NOT_FOUND", failure.backendErrorCode)
+            awaitComplete()
+        }
+        verify(mdvmRegistrationStorageController).clearMdvmRegistration()
+        verify(mdvmInteractor, times(2)).mdvmRegistration()
+        verifyNoInteractions(appAttestationController)
+    }
+
+    private val accountNotFound =
+        MdvmErrorResponse(code = "ACCOUNT_NOT_FOUND", traceId = TRACE_ID).toMdvmError()
+
+    private val keyAlreadyRegistered = WalletRegistrationPartialState.Failure(
+        errorCode = "KEY_ALREADY_REGISTERED",
+        traceId = TRACE_ID,
+    )
 }

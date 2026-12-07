@@ -25,6 +25,9 @@ package org.sprind.wallet.cardreaderfeature.domain
  */
 enum class CardReaderRoute {
     ONBOARDING_CARD,
+    // Dead end of the card question: without a German ID card or residence permit no PID can be
+    // issued, so the flow stops here and points the user to a citizen's office.
+    NO_CARD_INFO,
     ONBOARDING_PIN,
     // What the flow is about to do, confirmed before it starts asking for data.
     PROGRESS_STEPS,
@@ -71,13 +74,14 @@ val CardReaderRoute.isNfcPrompt: Boolean
 /**
  * Whether the toolbar offers the close ("X") action on this route.
  *
- * The questions that carry their own way out drop it: answering that none of the documents is at
- * hand ends the flow by itself, and the citizen's office dead end has nowhere to continue to. Both
- * keep only the back arrow, as the designs show.
+ * These keep only the back arrow, as the designs and iOS show: on the card question, the flow's
+ * first screen, back already leaves the issuance, and the citizen's office dead ends have nowhere
+ * to continue to.
  */
 val CardReaderRoute.showsCloseAction: Boolean
     get() = when (this) {
         CardReaderRoute.ONBOARDING_CARD,
+        CardReaderRoute.NO_CARD_INFO,
         CardReaderRoute.NO_PIN_LETTER_INFO,
         -> false
 
@@ -85,15 +89,19 @@ val CardReaderRoute.showsCloseAction: Boolean
     }
 
 /**
- * Whether the toolbar offers the help action, which opens the route's explanation sheet.
+ * Whether the toolbar shows the "?" help action, which opens the route's help page or sheet.
  *
- * Only routes that have such a sheet show the icon: the NFC activation step just hands the user to
- * the system settings, the PUK step is not modelled yet, and the success screen hides the toolbar
- * altogether, so on those the icon would open nothing. The steps overview shows it because its
- * design does, though the sheet behind it is still to come.
+ * The NFC activation step just hands the user to the system settings, the PUK step is not modelled
+ * yet, and the success screen hides the toolbar altogether, so on those the icon would open nothing.
+ * The opening card question, the steps overview and the data consent go without it, as their designs
+ * do; the card question opens its sheet from the "Uses the eID function" link instead.
  */
-val CardReaderRoute.hasHelpSheet: Boolean
+val CardReaderRoute.showsToolbarHelpAction: Boolean
     get() = when (this) {
+        CardReaderRoute.ONBOARDING_CARD,
+        CardReaderRoute.PROGRESS_STEPS,
+        CardReaderRoute.CONSENT,
+        CardReaderRoute.NO_CARD_INFO,
         CardReaderRoute.NFC_ACTIVATION,
         CardReaderRoute.NO_PIN_LETTER_INFO,
         CardReaderRoute.ENTER_PUK,
@@ -107,7 +115,8 @@ fun CardReaderRoute.defaultNavigationPolicy(): CardReaderNavigationPolicy = Card
     backBehavior = when {
         // Detours rather than steps along the flow: they are not in the ordered route list, so back
         // resolves through the return target the flow remembered when it opened the detour.
-        this == CardReaderRoute.NO_PIN_LETTER_INFO ||
+        this == CardReaderRoute.NO_CARD_INFO ||
+            this == CardReaderRoute.NO_PIN_LETTER_INFO ||
             this == CardReaderRoute.NFC_ACTIVATION -> CardReaderBackBehavior.PREVIOUS_ROUTE
         isNfcPrompt -> CardReaderBackBehavior.PREVIOUS_ROUTE
         else -> CardReaderBackBehavior.EXIT_TO_DASHBOARD

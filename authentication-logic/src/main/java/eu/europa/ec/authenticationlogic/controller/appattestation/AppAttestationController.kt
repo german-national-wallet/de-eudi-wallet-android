@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.flow
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.authenticationlogic.provider.MdvmAuthContext
 import org.sprind.wallet.authenticationlogic.provider.MdvmAuthContextProvider
+import org.sprind.wallet.authenticationlogic.provider.WalletRevocationConfirmer
+import org.sprind.wallet.businesslogic.extensions.runSuspendCatching
 import org.sprind.wallet.networklogic.common.NetworkFailure
 import org.sprind.wallet.networklogic.common.model.ApiResult
 import java.security.PrivateKey
@@ -55,13 +57,15 @@ class AppAttestationControllerImpl(
     private val walletRegistrationStorageController: WalletRegistrationStorageController,
     private val mdvmAuthContextProvider: MdvmAuthContextProvider,
     private val walletAttestationController: WalletAttestationController,
+    private val walletRevocationConfirmer: WalletRevocationConfirmer,
     private val logController: LogController,
     private val telemetry: Telemetry,
 ) : AppAttestationController {
-    private val logTag = javaClass.simpleName
+    private val logTag = "AppAttestationController"
 
     private companion object {
         const val REGISTRATION_STORAGE_ERROR = "WALLET_REGISTRATION_STORAGE_ERROR"
+        const val ACCOUNT_REVOKED = "ACCOUNT_REVOKED"
     }
 
     override fun registerWallet(): Flow<WalletRegistrationPartialState> = flow {
@@ -80,7 +84,8 @@ class AppAttestationControllerImpl(
                     }
 
                     is RegistrationChallengePartialState.Success -> {
-                        when (val mdvmAuthContextResult = mdvmAuthContextProvider.getMdvmAuthContext()) {
+                        when (val mdvmAuthContextResult =
+                            mdvmAuthContextProvider.getMdvmAuthContext()) {
                             is ApiResult.Failure -> {
                                 emit(
                                     WalletRegistrationPartialState.Failure(
@@ -116,6 +121,7 @@ class AppAttestationControllerImpl(
                 }
             }
     }
+
     private fun requestAndSaveWalletInstanceId(
         authChallenge: String,
         mdvmAuthContext: MdvmAuthContext,
@@ -247,6 +253,7 @@ class AppAttestationControllerImpl(
             when (it) {
                 is WalletAttestationGenerationFromServerResult.Failure -> {
                     logController.e(logTag) { "generateWalletInstanceAttestation , attestation error ${it.errorCode}" }
+                    if (it.errorCode == ACCOUNT_REVOKED) confirmRevocation()
                     emit(
                         WalletAttestationGenerationResult.Failure(
                             errorCode = it.errorCode,
@@ -262,6 +269,17 @@ class AppAttestationControllerImpl(
                 }
             }
         }
+    }
+
+    /**
+     * The WPB refused the WIA with `ACCOUNT_REVOKED`. Backends learn about a revocation
+     * independently, so ask the MDVM to confirm: only its own `ACCOUNT_REVOKED` locks the wallet.
+     * Matched on the WIA server response only; MDVM refusals have already locked the wallet in the
+     * MDVM decorator. The caller still gets the original failure.
+     */
+    private suspend fun confirmRevocation() {
+        runSuspendCatching { walletRevocationConfirmer.confirmRevocation() }
+            .onFailure { logController.e(logTag, it) }
     }
 }
 

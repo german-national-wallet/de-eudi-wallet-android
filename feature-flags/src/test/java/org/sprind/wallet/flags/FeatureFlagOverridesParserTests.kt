@@ -40,8 +40,7 @@ class FeatureFlagOverridesParserTests {
           "l": false,
           "version": 1,
           "type": "STRING",
-          "value": "green",
-          "strategies": []
+          "value": "green"
         }  
         """.trimIndent()
             val featureFlagOverride = flagFormatter.decodeFromString<FeatureFlagOverride>(stringFlagJson)
@@ -61,7 +60,6 @@ class FeatureFlagOverridesParserTests {
                   "version": 1,
                   "type": "STRING",
                   "value": "green",
-                  "strategies": [],
                   "evilNewField": "thisIsCrazyUnicornPonyPinkPanda"
                 }
                 """.trimIndent()
@@ -120,6 +118,63 @@ class FeatureFlagOverridesParserTests {
         assert(featureResult.isEmpty()) { "Result shall be empty: $featureResult" }
     }
 
+    @Test
+    fun `given flags without strategies and a flag without value when decoding then valued flags are returned`() = runTest {
+        val featureFlags = decodeFlagsFromString(featureHubResponseWithoutStrategies)
+        assertEquals(
+            mapOf(
+                "credential_configuration_id_mdoc" to "pid-mso-mdoc_v3",
+                "credential_configuration_id_sdjwt" to "pid-sd-jwt_v3",
+                "minimum_app_version" to "0.52.0",
+            ),
+            featureFlags.mapValues { it.value.value },
+        )
+    }
+
+    @Test
+    fun `given flags without value when stored and read back then the same flags are returned`() = runTest {
+        val reEncoded = flagFormatter.encodeToString(
+            flagFormatter.decodeFromString<List<FeatureFlagOverrides>>(featureHubResponseWithoutStrategies)
+        )
+        assertEquals(
+            decodeFlagsFromString(featureHubResponseWithoutStrategies).mapValues { it.value.value },
+            decodeFlagsFromString(reEncoded).mapValues { it.value.value },
+        )
+    }
+
+    @Test
+    fun `given a flag whose value does not match its type when decoding then the other flags are returned`() = runTest {
+        val featureFlags = decodeFlagsFromString(
+            responseWith(
+                feature(key = "mismatched_feature", type = "BOOLEAN", value = "\"not a bool\""),
+                feature(key = "valid_feature", type = "BOOLEAN", value = "true"),
+            )
+        )
+        assertEquals(mapOf<String, Any?>("valid_feature" to true), featureFlags.mapValues { it.value.value })
+    }
+
+    @Test
+    fun `given a flag with an unknown type when decoding then the other flags are returned`() = runTest {
+        val featureFlags = decodeFlagsFromString(
+            responseWith(
+                feature(key = "unknown_type_feature", type = "DATE", value = "\"2026-01-01\""),
+                feature(key = "valid_feature", type = "STRING", value = "\"wallet\""),
+            )
+        )
+        assertEquals(mapOf<String, Any?>("valid_feature" to "wallet"), featureFlags.mapValues { it.value.value })
+    }
+
+    @Test
+    fun `given a payload that is not json when decoding then no flag is returned`() = runTest {
+        assert(decodeFlagsFromString("not json").isEmpty())
+    }
+
+    private fun feature(key: String, type: String, value: String) =
+        """{"id": "$key-id", "key": "$key", "l": false, "version": 1, "type": "$type", "value": $value}"""
+
+    private fun responseWith(vararg features: String) =
+        """[{"id": "env-id", "features": [${features.joinToString(",")}]}]"""
+
     private val expectedStringFlagOverride =
         StringFlagOverride(
             id = "38ac891e-51e0-4f00-a6ff-87f76ec01601",
@@ -127,7 +182,6 @@ class FeatureFlagOverridesParserTests {
             false,
             version = 1,
             value = "green",
-            strategies = emptyList(),
         )
 
     private val expectedJsonFlagOverride =
@@ -140,7 +194,6 @@ class FeatureFlagOverridesParserTests {
                 """
                 {"color":"grey","size":42,"other":"unknown"}
                 """.trimIndent(),
-            strategies = emptyList(),
         )
 
     private val expectedIntFlagOverride =
@@ -150,7 +203,6 @@ class FeatureFlagOverridesParserTests {
             l = false,
             version = 1,
             value = 7,
-            strategies = emptyList(),
         )
 
     private val expectedBooleanFlagOverride =
@@ -160,7 +212,6 @@ class FeatureFlagOverridesParserTests {
             l = false,
             version = 2,
             value = true,
-            strategies = emptyList(),
         )
 
 
@@ -176,8 +227,7 @@ class FeatureFlagOverridesParserTests {
                 "l": false,
                 "version": 1,
                 "type": "JSON",
-                "value": "{\"color\":\"grey\",\"size\":42,\"other\":\"unknown\"}",
-                "strategies": []
+                "value": "{\"color\":\"grey\",\"size\":42,\"other\":\"unknown\"}"
               },
               {
                 "id": "38ac891e-51e0-4f00-a6ff-87f76ec01601",
@@ -185,8 +235,7 @@ class FeatureFlagOverridesParserTests {
                 "l": false,
                 "version": 1,
                 "type": "STRING",
-                "value": "green",
-                "strategies": []
+                "value": "green"
               },
               {
                 "id": "b939f899-b4e9-4185-b5de-af28703d48ca",
@@ -194,8 +243,7 @@ class FeatureFlagOverridesParserTests {
                 "l": false,
                 "version": 2,
                 "type": "BOOLEAN",
-                "value": true,
-                "strategies": []
+                "value": true
               },
               {
                 "id": "0827f3af-a512-4092-b8e4-cd9f01d6c0c8",
@@ -203,8 +251,49 @@ class FeatureFlagOverridesParserTests {
                 "l": false,
                 "version": 1,
                 "type": "NUMBER",
-                "value": 7,
-                "strategies": []
+                "value": 7
+              }
+            ]
+          }
+        ]
+        """.trimIndent()
+
+    private val featureHubResponseWithoutStrategies =
+        """
+        [
+          {
+            "id": "3c2aff2b-a1cc-4a5d-803b-5937963d998f",
+            "features": [
+              {
+                "id": "0af76eec-a671-422d-839f-810cf6891fc5",
+                "key": "credential_configuration_id_mdoc",
+                "l": false,
+                "version": 2,
+                "type": "STRING",
+                "value": "pid-mso-mdoc_v3"
+              },
+              {
+                "id": "3ba0e40b-2105-414f-8499-5f23cddc99f7",
+                "key": "credential_configuration_id_sdjwt",
+                "l": false,
+                "version": 2,
+                "type": "STRING",
+                "value": "pid-sd-jwt_v3"
+              },
+              {
+                "id": "5fdf31c8-f43a-4710-800f-0e96332f882e",
+                "key": "minimum_app_version",
+                "l": false,
+                "version": 1,
+                "type": "STRING",
+                "value": "0.52.0"
+              },
+              {
+                "id": "b16a4e14-5222-4cc8-aa03-9e13ea15d9fc",
+                "key": "Client_ID",
+                "l": false,
+                "version": 0,
+                "type": "STRING"
               }
             ]
           }
@@ -223,8 +312,7 @@ class FeatureFlagOverridesParserTests {
                 "l": false,
                 "version": 1,
                 "type": "JSON",
-                "value": "{\"color\":\"grey\",\"size\":42,\"other\":\"unknown\"}",
-                "strategies": []
+                "value": "{\"color\":\"grey\",\"size\":42,\"other\":\"unknown\"}"
               },
               {
                 "id": "this-is-an-entry-with-a-duplicate-key",
@@ -232,8 +320,7 @@ class FeatureFlagOverridesParserTests {
                 "l": false,
                 "version": 1,
                 "type": "STRING",
-                "value": "green",
-                "strategies": []
+                "value": "green"
               },
               {
                 "id": "38ac891e-51e0-4f00-a6ff-87f76ec01601",
@@ -241,8 +328,7 @@ class FeatureFlagOverridesParserTests {
                 "l": false,
                 "version": 1,
                 "type": "STRING",
-                "value": "green",
-                "strategies": []
+                "value": "green"
               },
               {
                 "id": "b939f899-b4e9-4185-b5de-af28703d48ca",
@@ -250,8 +336,7 @@ class FeatureFlagOverridesParserTests {
                 "l": false,
                 "version": 2,
                 "type": "BOOLEAN",
-                "value": true,
-                "strategies": []
+                "value": true
               },
               {
                 "id": "0827f3af-a512-4092-b8e4-cd9f01d6c0c8",
@@ -259,8 +344,7 @@ class FeatureFlagOverridesParserTests {
                 "l": false,
                 "version": 1,
                 "type": "NUMBER",
-                "value": 7,
-                "strategies": []
+                "value": 7
               }
             ]
           }

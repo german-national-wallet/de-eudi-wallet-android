@@ -27,6 +27,7 @@ import org.koin.core.annotation.ComponentScan
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Module
 import org.sprind.wallet.analyticslogic.controller.Telemetry
+import org.sprind.wallet.authenticationlogic.controller.storage.MdvmRegistrationStorageController
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.commonfeature.interactor.MdvmInteractor
 
@@ -46,6 +47,7 @@ fun provideWalletRegistrationInteractor(
     appAttestationController: AppAttestationController,
     walletRegistrationStorageController: WalletRegistrationStorageController,
     mdvmInteractor: MdvmInteractor,
+    mdvmRegistrationStorageController: MdvmRegistrationStorageController,
     walletRevocationStore: WalletRevocationStore,
     telemetry: Telemetry,
 ): WalletRegistrationInteractor =
@@ -53,6 +55,7 @@ fun provideWalletRegistrationInteractor(
         appAttestationController,
         walletRegistrationStorageController,
         mdvmInteractor,
+        mdvmRegistrationStorageController,
         walletRevocationStore,
         telemetry,
     )

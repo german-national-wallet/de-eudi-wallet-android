@@ -43,11 +43,13 @@ fun WalletCodeJourneyHeader(
     step: WalletPinStep,
     onCloseClick: (() -> Unit)? = null,
     onBackClick: (() -> Unit)? = null,
+    onHelpClick: (() -> Unit)? = null,
     isBusy: Boolean = false,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         CancellableTopAppBar(
             onBackClick = onBackClick.takeIf { !isBusy },
+            onHelpClick = onHelpClick.takeIf { !isBusy },
             onCloseClick = onCloseClick.takeIf { !isBusy },
         )
         step.journeyStep?.takeIf { !isBusy }?.let { journeyStep ->

@@ -55,6 +55,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import org.sprind.wallet.corelogic.model.ProviderInfo
+import org.sprind.wallet.corelogic.model.toProviderInfo
 import java.net.URI
 
 sealed class ResolveDocumentOfferInteractorPartialState {
@@ -240,9 +242,7 @@ class DocumentOfferInteractorImpl(
                         val offerHasNoDocuments = response.offer.offeredDocuments.isEmpty()
                         if (offerHasNoDocuments) {
                             ResolveDocumentOfferInteractorPartialState.NoDocument(
-                                issuerName = response.offer.getIssuerName(
-                                    resourceProvider.getLocale()
-                                ),
+                                issuerName = response.offer.providerName(),
                                 issuerLogo = response.offer.getIssuerLogo(
                                     resourceProvider.getLocale()
                                 ),
@@ -419,21 +419,30 @@ class DocumentOfferInteractorImpl(
      * attaches the [offerUri] so the URI is available downstream as the
      * cache key.
      */
-    private fun Offer.toResolvedOffer(offerUri: String): ResolvedOffer = ResolvedOffer(
-        offerUri = offerUri,
-        issuerName = getIssuerName(resourceProvider.getLocale()),
-        issuerLogo = getIssuerLogo(resourceProvider.getLocale()),
-        documents = offeredDocuments.map { offeredDocument ->
-            ResolvedOfferDocument(
-                id = offeredDocument.configurationIdentifier.toString(),
-                title = offeredDocument.getName(resourceProvider.getLocale()).orEmpty(),
-                details = offeredDocument.configuration.extractClaimDetails(resourceProvider),
-                eaaCardData = offeredDocument.toEaaCardData(resourceProvider.getLocale()),
-            )
-        },
-        txCodeLength = txCodeSpec?.length,
-        isAuthorizationCodeFlow = credentialOffer.grants?.preAuthorizedCode() == null,
-    )
+    private fun Offer.toResolvedOffer(offerUri: String): ResolvedOffer {
+        val provider = issuerRegistration.toProviderInfo()
+        val issuerName = providerName(provider)
+        return ResolvedOffer(
+            offerUri = offerUri,
+            issuerName = issuerName,
+            issuerLogo = getIssuerLogo(resourceProvider.getLocale()),
+            provider = provider,
+            documents = offeredDocuments.map { offeredDocument ->
+                ResolvedOfferDocument(
+                    id = offeredDocument.configurationIdentifier.toString(),
+                    title = offeredDocument.getName(resourceProvider.getLocale()).orEmpty(),
+                    details = offeredDocument.configuration.extractClaimDetails(resourceProvider),
+                    eaaCardData = offeredDocument.toEaaCardData(resourceProvider.getLocale(), issuerName),
+                )
+            },
+            txCodeLength = txCodeSpec?.length,
+            isAuthorizationCodeFlow = credentialOffer.grants?.preAuthorizedCode() == null,
+        )
+    }
+
+    /** The provider's name from its validated registration certificate, else from the issuer metadata. */
+    private fun Offer.providerName(provider: ProviderInfo? = issuerRegistration.toProviderInfo()): String =
+        provider?.name ?: getIssuerName(resourceProvider.getLocale())
 
     private fun buildGenericSuccessRouteForDeferred(
         description: String,

@@ -18,6 +18,7 @@ package eu.europa.ec.commonfeature.ui.request.model
 
 import eu.europa.ec.commonfeature.model.DocumentType
 import eu.europa.ec.commonfeature.ui.request.transformer.DomainClaim
+import eu.europa.ec.corelogic.extension.EaaCardData
 import eu.europa.ec.eudi.wallet.document.DocumentId
 import eu.europa.ec.eudi.wallet.document.ElementIdentifier
 import eu.europa.ec.eudi.wallet.document.NameSpace
@@ -55,6 +56,8 @@ data class DocumentPayloadDomain(
     val requestedClaimsCount: Int,
     val totalClaimsCount: Int,
     val docClaimsDomain: List<RequestDocumentClaim>,
+    /** The issuer's name, logo and color for an EAA; `null` for the PID, which has its own mark. */
+    val eaaCardData: EaaCardData? = null,
 )
 
 data class RequestDocumentClaim(

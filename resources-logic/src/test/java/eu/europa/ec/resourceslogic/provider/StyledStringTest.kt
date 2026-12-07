@@ -60,7 +60,7 @@ class StyledStringTest {
     fun `markdown bold in a resource keeps its styling`() {
         val result = subject.getMarkdownString(R.string.pid_issuance_onboarding_eid_prim_button)
 
-        assertEquals("Yes, I've set my card PIN and know it", result.text)
+        assertEquals("Yes, I\u2019ve set my card PIN and know it", result.text)
         assertEquals(listOf("set my card PIN"), result.boldRanges())
     }
 

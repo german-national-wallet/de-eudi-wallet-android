@@ -25,6 +25,7 @@ import eu.europa.ec.corelogic.config.WalletCoreConfig
 import eu.europa.ec.corelogic.controller.IssueDocumentsPartialState
 import eu.europa.ec.corelogic.controller.ResolveDocumentOfferPartialState
 import eu.europa.ec.corelogic.controller.WalletCoreDocumentsControllerImpl
+import eu.europa.ec.corelogic.handler.AusweisSdkAuthorizationHandler
 import eu.europa.ec.eudi.wallet.EudiWallet
 import eu.europa.ec.eudi.wallet.issue.openid4vci.IssueEvent
 import eu.europa.ec.eudi.wallet.issue.openid4vci.Offer
@@ -37,6 +38,7 @@ import eu.europa.ec.testfeature.mockedGenericErrorMessage
 import eu.europa.ec.testlogic.extension.runFlowTest
 import eu.europa.ec.testlogic.extension.runTest
 import eu.europa.ec.testlogic.rule.CoroutineTestRule
+import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertSame
 import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.CompletableDeferred
@@ -122,13 +124,19 @@ class WalletCoreDocumentsControllerOfferClientAuthTest {
             ),
         )
 
+    private val authorizationHandler: AusweisSdkAuthorizationHandler =
+        mock(AusweisSdkAuthorizationHandler::class.java)
+
+    /** The PID issuer the controller sees; a test may switch it, as the debug config does at runtime. */
+    private var pidIssuerUrl = PID_ISSUER_URL
+
     private val subject by lazy {
         WalletCoreDocumentsControllerImpl(
             resourceProvider = resourceProvider,
             eudiWallet = eudiWallet,
             walletCoreConfig = walletCoreConfig,
-            pidIssuerUrl = PID_ISSUER_URL,
-            authorizationHandler = mock(),
+            pidIssuerUrlProvider = { pidIssuerUrl },
+            authorizationHandler = authorizationHandler,
             hardwareKeyStorageController = mock(HardwareKeyStorageController::class.java),
             appAttestationController = mock(AppAttestationController::class.java),
             logController = mock(LogController::class.java),
@@ -146,7 +154,8 @@ class WalletCoreDocumentsControllerOfferClientAuthTest {
             .thenReturn(mockedGenericErrorMessage)
         whenever(resourceProvider.genericErrorMessage()).thenReturn(mockedGenericErrorMessage)
 
-        whenever(walletCoreConfig.vciConfig).thenReturn(
+        // Keyed by the current PID issuer, like the real config's getter reads the debug override.
+        whenever(walletCoreConfig.vciConfig).thenAnswer {
             mapOf(
                 NONE_ISSUER_URL to configWith(
                     OpenId4VciManager.ClientAuthenticationType.None(NONE_ISSUER_URL)
@@ -156,11 +165,11 @@ class WalletCoreDocumentsControllerOfferClientAuthTest {
                 ),
                 // Declared last on purpose: the default manager must be the PID
                 // issuer's regardless of the cache's iteration order.
-                PID_ISSUER_URL to configWith(
-                    OpenId4VciManager.ClientAuthenticationType.None(PID_ISSUER_URL)
+                pidIssuerUrl to configWith(
+                    OpenId4VciManager.ClientAuthenticationType.None(pidIssuerUrl)
                 ),
             )
-        )
+        }
         whenever(walletCoreConfig.defaultDPopConfig).thenReturn(DPopConfig.Disabled)
 
         doAnswer { invocation ->
@@ -258,6 +267,34 @@ class WalletCoreDocumentsControllerOfferClientAuthTest {
             )
         }
 
+    @Test
+    fun `Given the PID provider switched at runtime, the new PID issuer keeps the eID authorization`() =
+        coroutineRule.runTest {
+            val offerByReference = "openid-credential-offer://?credential_offer_uri=" +
+                URLEncoder.encode("$UNKNOWN_EAA_ISSUER_URL/offer/1", "UTF-8")
+            // Warm the manager cache with the PID provider the wallet started with.
+            subject.resolveDocumentOffer(offerByReference).runFlowTest {
+                assertTrue(awaitItem() is ResolveDocumentOfferPartialState.Success)
+                cancelAndIgnoreRemainingEvents()
+            }
+
+            // What the debug config does: same process, same controller, another PID provider.
+            pidIssuerUrl = SWITCHED_PID_ISSUER_URL
+
+            subject.resolveDocumentOffer(offerByReference).runFlowTest {
+                assertTrue(awaitItem() is ResolveDocumentOfferPartialState.Success)
+                cancelAndIgnoreRemainingEvents()
+            }
+
+            val switchedConfig = configOf(resolvingManagers.last())
+            assertEquals(
+                OpenId4VciManager.ClientAuthenticationType.None(SWITCHED_PID_ISSUER_URL),
+                switchedConfig.clientAuthenticationType,
+            )
+            // Without it the manager falls back to the browser authorization handler.
+            assertSame(authorizationHandler, switchedConfig.authorizationHandler)
+        }
+
     private suspend fun resolveAndCacheOffer() {
         subject.resolveDocumentOffer(offerUri).runFlowTest {
             assertTrue(awaitItem() is ResolveDocumentOfferPartialState.Success)
@@ -306,6 +343,7 @@ class WalletCoreDocumentsControllerOfferClientAuthTest {
 
     private companion object {
         const val PID_ISSUER_URL = "https://pid-issuer.example.com"
+        const val SWITCHED_PID_ISSUER_URL = "https://demo.pid-issuer.example.com"
         const val NONE_ISSUER_URL = "https://issuer.eudiw.dev"
         const val ATTESTATION_ISSUER_URL = "https://wallet-provider.eudiw.dev"
         const val UNKNOWN_EAA_ISSUER_URL = "https://eaa-provider.example.com"

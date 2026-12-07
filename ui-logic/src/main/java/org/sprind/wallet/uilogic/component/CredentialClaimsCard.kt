@@ -53,6 +53,7 @@ enum class CredentialClaimsVariant { CARD, SHEET }
 /**
  * The design's `attribute_card_presentation`: a [CredentialClaimsHeader] over a [CredentialClaimList],
  * framed as a card. A bottom sheet showing the same credential uses the two parts on its own surface.
+ * [aboveClaims] sits between the header and the list, [footer] under the list.
  */
 @Composable
 fun CredentialClaimsCard(
@@ -62,6 +63,8 @@ fun CredentialClaimsCard(
     logo: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     struckThrough: Boolean = false,
+    aboveClaims: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -77,6 +80,7 @@ fun CredentialClaimsCard(
         Column {
             CredentialClaimsHeader(name = name, issuer = issuer, logo = logo, struckThrough = struckThrough)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            aboveClaims?.invoke()
             CredentialClaimList(
                 modifier = Modifier.padding(
                     start = SPACING_EXTRA_MEDIUM.dp,
@@ -87,6 +91,7 @@ fun CredentialClaimsCard(
                 labels = claimLabels,
                 struckThrough = struckThrough,
             )
+            footer?.invoke()
         }
     }
 }

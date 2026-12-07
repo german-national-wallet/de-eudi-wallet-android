@@ -209,6 +209,19 @@ class ActivityUiMapperTest {
     }
 
     @Test
+    fun `an issuance names the issuer its registration certificate recorded, not the metadata one`() {
+        val entry = credentialEvent(ActivityType.ISSUANCE)
+            .copy(interactingParty = InteractingParty(name = "Stadt Köln (Registrierung)", isTrusted = true))
+
+        val item = mapper.toSections(listOf(entry)).single().items.single()
+        val detail = mapper.toDetail(entry) as ActivityDetailUi.CredentialEvent
+
+        assertTrue(item.subtitle.startsWith("Stadt Köln (Registrierung)"))
+        assertEquals("Stadt Köln (Registrierung)", detail.card.name)
+        assertEquals("Stadt Köln (Registrierung)", detail.credential.issuer)
+    }
+
+    @Test
     fun `a deletion is listed and detailed as deleted`() {
         val entry = credentialEvent(ActivityType.DELETION)
 

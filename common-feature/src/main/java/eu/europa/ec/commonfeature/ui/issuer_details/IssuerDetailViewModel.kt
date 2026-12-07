@@ -10,6 +10,7 @@ import eu.europa.ec.uilogic.mvi.ViewSideEffect
 import eu.europa.ec.uilogic.mvi.ViewState
 import org.koin.android.annotation.KoinViewModel
 import org.koin.core.annotation.InjectedParam
+import org.sprind.wallet.commonfeature.util.toOpenableLink
 
 data class State(
     val issuerData: IssuerInfo,
@@ -18,7 +19,7 @@ data class State(
 sealed class Event : ViewEvent {
     data object Pop : Event()
     data object Report : Event()
-    data object PrivacyPolicyPressed : Event()
+    data object SupportPressed : Event()
 }
 
 sealed class Effect : ViewSideEffect {
@@ -45,14 +46,13 @@ class IssuerDetailsViewModel(
         when (event) {
             Event.Pop -> doNavigation(NavigationType.Pop)
             Event.Report -> { /* TODO: Nothing to do now */ }
-            Event.PrivacyPolicyPressed -> openPrivacyPolicy()
+            Event.SupportPressed -> openLink(viewState.value.issuerData.supportUri)
         }
     }
 
-    private fun openPrivacyPolicy() {
-        val privacyPolicy = viewState.value.issuerData.privacyPolicy.trim()
-        if (privacyPolicy.isEmpty()) return
-        setEffect { Effect.Navigation.OpenLink(privacyPolicy.toPrivacyPolicyUri()) }
+    private fun openLink(link: String) {
+        val target = link.toOpenableLink() ?: return
+        setEffect { Effect.Navigation.OpenLink(target.toUri()) }
     }
 
     private fun doNavigation(navigationType: NavigationType) {
@@ -72,10 +72,4 @@ class IssuerDetailsViewModel(
             else -> {}
         }
     }
-}
-
-/** Issuers may publish the policy without a scheme (e.g. `issuer.de/privacy`); such links open over https. */
-private fun String.toPrivacyPolicyUri(): Uri {
-    val uri = toUri()
-    return if (uri.scheme == null) "https://$this".toUri() else uri
 }

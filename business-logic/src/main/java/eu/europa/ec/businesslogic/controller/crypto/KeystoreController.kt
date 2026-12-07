@@ -71,7 +71,7 @@ internal class KeystoreControllerImpl(
     private val keyStoreInstanceProvider: KeyStoreInstanceProvider,
     private val cryptoKeyGenerator: CryptoKeyGenerator,
 ) : KeystoreController {
-    private val logTag = javaClass.simpleName
+    private val logTag = "KeystoreController"
 
     companion object {
         private const val STORE_TYPE = "AndroidKeyStore"
@@ -212,7 +212,7 @@ internal class KeystoreControllerImpl(
                 }
                 prefKeys.saveAlias(aliasKey, "")
             } catch (e: Exception) {
-                logController.e(this.javaClass.simpleName, e)
+                logController.e(logTag, e)
             }
         }
     }

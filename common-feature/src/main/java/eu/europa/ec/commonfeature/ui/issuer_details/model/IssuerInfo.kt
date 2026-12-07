@@ -3,21 +3,71 @@ package eu.europa.ec.commonfeature.ui.issuer_details.model
 import eu.europa.ec.commonfeature.model.DocumentType
 import kotlinx.serialization.Serializable
 
+/**
+ * Also the navigation route to the issuer screen, so its arguments are kept to types Navigation
+ * carries without a custom NavType: the eID certificate travels as flat `eid*` fields, and is read
+ * back through [eidCertificate].
+ */
 @Serializable
 data class IssuerInfo(
     val issuerName: String,
-    /**
-     * Which flow raised this screen. [IssuerDetailsContent] is shared between PID's card-reader
-     * consent step and EAA's credential-offer screen, and the two show a different set of
-     * optional detail rows below "Name" (see [IssuerDetailsContent]'s `optionalDetails`).
-     */
+    /** Which flow raised this screen; the PID and EAA flows title it and its button differently. */
     val documentType: DocumentType,
     val imageRes: Int? = null,
     val logoUri: String? = null,
-    val address: String = "",
+    val legalName: String = "",
+    val identifier: String = "",
     val country: String = "",
-    val email: String = "",
-    val privacyPolicy: String = "",
-    val certificateValidUntil: String = "",
-    val identificationNumber: String = "",
+    val supportUri: String = "",
+    /** Set, along with the other `eid*` fields, for the eID service provider; see [eidCertificate]. */
+    val eidCertificateIssuerName: String? = null,
+    val eidSubjectUrl: String? = null,
+    val eidIssuerUrl: String? = null,
+    val eidTermsOfUsage: String = "",
+    val eidValidFromEpochMillis: Long = 0,
+    val eidValidUntilEpochMillis: Long = 0,
+) {
+
+    /** The eID service provider [issuerName], described by its authorization [eidCertificate]. */
+    constructor(
+        issuerName: String,
+        documentType: DocumentType,
+        eidCertificate: EidCertificateDetails,
+    ) : this(
+        issuerName = issuerName,
+        documentType = documentType,
+        eidCertificateIssuerName = eidCertificate.issuerName,
+        eidSubjectUrl = eidCertificate.subjectUrl,
+        eidIssuerUrl = eidCertificate.issuerUrl,
+        eidTermsOfUsage = eidCertificate.termsOfUsage,
+        eidValidFromEpochMillis = eidCertificate.validFromEpochMillis,
+        eidValidUntilEpochMillis = eidCertificate.validUntilEpochMillis,
+    )
+
+    /**
+     * The eID service provider's authorization certificate. When set, the screen shows it in place of
+     * the logo, the PID rows below "Name" and the report button, as TR-03124 asks before the card is read.
+     */
+    val eidCertificate: EidCertificateDetails?
+        get() = eidCertificateIssuerName?.let {
+            EidCertificateDetails(
+                subjectUrl = eidSubjectUrl,
+                issuerName = it,
+                issuerUrl = eidIssuerUrl,
+                termsOfUsage = eidTermsOfUsage,
+                validFromEpochMillis = eidValidFromEpochMillis,
+                validUntilEpochMillis = eidValidUntilEpochMillis,
+            )
+        }
+}
+
+/** What the eID service provider's certificate says beyond its subject's name, which is the issuer name. */
+data class EidCertificateDetails(
+    val subjectUrl: String?,
+    val issuerName: String,
+    val issuerUrl: String?,
+    /** Free text naming the bodies that oversee the provider's data protection. */
+    val termsOfUsage: String,
+    val validFromEpochMillis: Long,
+    val validUntilEpochMillis: Long,
 )

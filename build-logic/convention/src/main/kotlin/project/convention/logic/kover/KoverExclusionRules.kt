@@ -46,6 +46,7 @@ val koverModules: Map<LibraryModule, KoverExclusionRules> = mapOf(
     LibraryModule.PresentationFeature to KoverExclusionRules.PresentationFeature,
     LibraryModule.StartupFeature to KoverExclusionRules.StartupFeature,
     LibraryModule.StorageLogic to KoverExclusionRules.StorageLogic,
+    LibraryModule.RaspLogic to KoverExclusionRules.RaspLogic,
 )
 
 sealed interface KoverExclusionRules {
@@ -253,5 +254,13 @@ sealed interface KoverExclusionRules {
             get() = commonPackages + listOf(
                 "eu.europa.ec.storagelogic",
             )
+    }
+
+    object RaspLogic : LogicModule {
+        override val classes: List<String>
+            get() = commonClasses
+
+        override val packages: List<String>
+            get() = commonPackages
     }
 }

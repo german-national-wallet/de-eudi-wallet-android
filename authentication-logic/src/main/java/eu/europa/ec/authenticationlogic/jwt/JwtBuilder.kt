@@ -29,7 +29,7 @@ class JwtBuilder(
     private val jwtParser: JwtParser,
     private val jwtSigner: JwtSigner,
 ) {
-    private val logTag = javaClass.simpleName
+    private val logTag = "JwtBuilder"
 
     private companion object {
         /**

@@ -44,7 +44,7 @@ import eu.europa.ec.uilogic.component.CancellableTopAppBar
 import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
 import eu.europa.ec.uilogic.component.utils.SPACING_SMALL
 import org.sprind.wallet.cardreaderfeature.domain.CardReaderRoute
-import org.sprind.wallet.cardreaderfeature.domain.hasHelpSheet
+import org.sprind.wallet.cardreaderfeature.domain.showsToolbarHelpAction
 import org.sprind.wallet.cardreaderfeature.domain.journeyStep
 import org.sprind.wallet.cardreaderfeature.domain.journeyStepCompleted
 import org.sprind.wallet.cardreaderfeature.domain.showsCloseAction
@@ -90,7 +90,7 @@ internal fun CardReaderToolbar(
     Column(modifier = Modifier.fillMaxWidth()) {
         CancellableTopAppBar(
             onBackClick = onBackEvent,
-            onHelpClick = onHelpEvent.takeIf { state.currentRoute.hasHelpSheet },
+            onHelpClick = onHelpEvent.takeIf { state.currentRoute.showsToolbarHelpAction },
             onCloseClick = onCloseEvent.takeIf { state.currentRoute.showsCloseAction }
         )
         JourneyProgress(
@@ -122,7 +122,9 @@ private fun JourneyProgress(
  */
 private val CardReaderRoute.topBarArtwork: IconData?
     get() = when (this) {
-        CardReaderRoute.NO_PIN_LETTER_INFO -> AppIcons.CitizenOffice
+        CardReaderRoute.NO_CARD_INFO,
+        CardReaderRoute.NO_PIN_LETTER_INFO,
+        -> AppIcons.CitizenOffice
         else -> null
     }
 

@@ -48,17 +48,23 @@ class NfcStateProvider(
     /**
      * Where the device carries its NFC antenna.
      *
-     * Falls back to [NfcAntennaPosition.MIDDLE] when the platform does not say, and for foldables,
-     * which measure their antenna against the unfolded back and would otherwise point at a spot the
-     * user cannot see while the device is closed.
+     * Returns [NfcAntennaPosition.TOP] when the platform does not report an antenna, and
+     * [NfcAntennaPosition.MIDDLE] on foldables: they measure the antenna against the unfolded
+     * back, which would point at a spot the user cannot see while the device is closed.
      */
-    fun antennaPosition(): NfcAntennaPosition {
-        val antennaInfo = nfcAdapter?.nfcAntennaInfo ?: return NfcAntennaPosition.MIDDLE
+    fun antennaPosition(): NfcAntennaPosition = resolvedAntennaPosition
+
+    // The antenna geometry is fixed for the device and reading it is a binder call into the NFC
+    // service, so it is resolved once instead of on every resume of the reader screen.
+    private val resolvedAntennaPosition: NfcAntennaPosition by lazy { readAntennaPosition() }
+
+    private fun readAntennaPosition(): NfcAntennaPosition {
+        val antennaInfo = nfcAdapter?.nfcAntennaInfo ?: return NfcAntennaPosition.TOP
         if (antennaInfo.isDeviceFoldable) return NfcAntennaPosition.MIDDLE
 
         // The first antenna the platform lists is the reader location.
         val antenna = antennaInfo.availableNfcAntennas.firstOrNull()
-            ?: return NfcAntennaPosition.MIDDLE
+            ?: return NfcAntennaPosition.TOP
 
         return nfcAntennaPositionOf(
             locationYMillimeters = antenna.locationY,

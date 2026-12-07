@@ -64,6 +64,8 @@ class SplashViewModel(
     private val logController: LogController,
     private val navigationGuards: List<NavigationGuard>,
 ) : MviViewModel<Event, State, Effect>() {
+    private val logTag = "SplashViewModel"
+
     override fun setInitialState(): State = State()
 
     /** The running registration, so that a second tap on Retry does not register the wallet twice. */
@@ -94,14 +96,14 @@ class SplashViewModel(
                 delay((viewState.value.logoAnimationDuration).toLong())
             }
             walletRegistrationInteractor.registerWallet().collect { result ->
-                logController.d(javaClass.simpleName) { "wallet registration result: $result" }
+                logController.d(logTag) { "wallet registration result: $result" }
                 when (result) {
                     WalletInitialRegistrationPartialState.AlreadyRegistered, WalletInitialRegistrationPartialState.Success -> {
                         enterApplication()
                     }
 
                     WalletInitialRegistrationPartialState.Revoked -> {
-                        logController.d(javaClass.simpleName) { "wallet is revoked; staying on splash" }
+                        logController.d(logTag) { "wallet is revoked; staying on splash" }
                     }
 
                     is WalletInitialRegistrationPartialState.Failure -> {

@@ -16,6 +16,7 @@
 
 package org.sprind.wallet.cardreaderfeature.ui.document.read
 
+import android.net.Uri
 import android.nfc.Tag
 import androidx.annotation.RestrictTo
 import androidx.core.net.toUri
@@ -53,6 +54,7 @@ import org.koin.android.annotation.KoinViewModel
 import org.koin.core.annotation.InjectedParam
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.analyticslogic.controller.TelemetryConstants
+import org.sprind.wallet.businesslogic.config.LocalizedUrl
 import org.sprind.wallet.businesslogic.config.UserRuntimeConfig
 import org.sprind.wallet.businesslogic.config.isVirtual
 import org.sprind.wallet.businesslogic.model.UserPin
@@ -67,10 +69,10 @@ import org.sprind.wallet.cardreaderfeature.domain.EidFailureRecovery
 import org.sprind.wallet.cardreaderfeature.domain.NfcAntennaPosition
 import org.sprind.wallet.cardreaderfeature.domain.PIN_BLOCKED
 import org.sprind.wallet.cardreaderfeature.domain.isNfcPrompt
+import org.sprind.wallet.cardreaderfeature.ui.document.consent.toConsent
 import org.sprind.wallet.cardreaderfeature.ui.document.read.Effect.Navigation.NavigateToIssuerDetails
 import org.sprind.wallet.cardreaderfeature.ui.document.read.Effect.Navigation.OpenLink
 import org.sprind.wallet.cardreaderfeature.ui.document.read.Effect.Navigation.Pop
-import org.sprind.wallet.cardreaderfeature.ui.document.read.Effect.StartCall
 import org.sprind.wallet.commonfeature.ui.error.toPidIssuanceErrorDialogConfig
 import org.sprind.wallet.commonfeature.ui.transformer.toListItemData
 import org.sprind.wallet.corelogic.eid.AuthOutcome
@@ -88,8 +90,10 @@ import org.sprind.wallet.uilogic.component.CodeLength
 import org.sprind.wallet.uilogic.component.CredentialAttribute
 import org.sprind.wallet.networklogic.utils.HSM_UNAVAILABLE_ERROR_CODE
 import org.sprind.wallet.uilogic.component.cleared
+import org.sprind.wallet.commonfeature.ui.issuerdetails.withProvider
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
@@ -108,11 +112,10 @@ class ReadCardViewModel(
     @InjectedParam private val flowType: IssuanceFlowUiConfig,
     @InjectedParam private val credentialTypes: Set<CredentialConfigurationIdentifier>,
 ) : MviViewModel<Event, State, Effect>() {
-    private val logTag = javaClass.simpleName
+    private val logTag = "ReadCardViewModel"
 
     private val citizenOfficeUrl = "https://servicesuche.bund.de".toUri()
 
-    // TODO WD-4847: URL NEEDED for PID Privacy Policy for issuance once it is published.
     private val privacyPolicyUrl =
         configLogic.settingsLinks.pidPrivacyPolicy.forLocale(resourceProvider.getLocale())
     /**
@@ -153,6 +156,7 @@ class ReadCardViewModel(
     private var scanCompletion: ScanCompletion? = null
 
     private var attestationJob: Job? = null
+    private var pidProviderJob: Job? = null
     private var issuanceSubscription: Job? = null
 
     /**
@@ -193,12 +197,13 @@ class ReadCardViewModel(
                 resetCardExchange()
                 subscribeToAuthentication()
                 performAttestation()
+                loadPidProvider()
                 // we set the first screen and OnAccessRights will remove the loader
                 transitionTo(
                     step = ReadCardScreenStep.OnboardingCard,
                     flowType = CardReaderFlowType.ISSUANCE,
                 ) {
-                    copy(isLoading = true)
+                    copy(isLoading = true, eidConsent = null)
                 }
             }
 
@@ -293,19 +298,8 @@ class ReadCardViewModel(
             )
 
             is Event.BottomSheet.UpdateBottomSheetState -> setState { copy(isBottomSheetOpen = event.isOpen) }
-            Event.OnNoPinLetterButtonClick -> {
-                val currentState = viewState.value
-                transitionTo(ReadCardScreenStep.NoPinLetterInfo) {
-                    copy(
-                        isBottomSheetOpen = false,
-                        returnTarget = CardReaderReturnTarget(
-                            route = currentState.currentRoute,
-                            flowType = currentState.activeFlowType,
-                            previous = currentState.returnTarget,
-                        ),
-                    )
-                }
-            }
+            Event.OnNoCardButtonClick -> openCitizenOfficeDetour(ReadCardScreenStep.NoCardInfo)
+            Event.OnNoPinLetterButtonClick -> openCitizenOfficeDetour(ReadCardScreenStep.NoPinLetterInfo)
 
             Event.OnEnterCanButtonPress -> {
                 transitionTo(ReadCardScreenStep.EnterCan) {
@@ -358,16 +352,23 @@ class ReadCardViewModel(
                 }
             }
 
-            is Event.OnSearchCitizenOfficeButtonClick -> {
-                setEffect { OpenLink(citizenOfficeUrl.buildUpon().fragment(event.locale.language).build()) }
+            is Event.OnSearchCitizenOfficeButtonClick -> setState {
+                copy(pendingRedirect = citizenOfficeUrl(event.locale))
             }
 
-            Event.OnCustomerServiceCallButtonClick -> {
-                setEffect {
-                    val customerServiceNumber =
-                        resourceProvider.getString(R.string.eid_scan_explanation_customer_service_number)
-                    StartCall(customerServiceNumber)
-                }
+            Event.CitizenOfficeRedirectConfirmed -> viewState.value.pendingRedirect?.let { url ->
+                setState { copy(pendingRedirect = null) }
+                setEffect { OpenLink(url) }
+            }
+
+            Event.CitizenOfficeRedirectDismissed -> setState { copy(pendingRedirect = null) }
+
+            Event.OnFirstStepsClick -> openHelp(configLogic.helpLinks.firstSteps)
+
+            Event.OnToolbarHelpClick -> when (viewState.value.currentRoute) {
+                CardReaderRoute.ONBOARDING_PIN -> openHelp(configLogic.helpLinks.faqSetup)
+                CardReaderRoute.ISSUANCE_CONSENT -> openHelp(configLogic.helpLinks.faqDataProtectionAndSecurity)
+                else -> setState { copy(isBottomSheetOpen = true) }
             }
 
             Event.StartTransportPin -> {
@@ -447,27 +448,32 @@ class ReadCardViewModel(
             Event.Consent -> {
                 transitionTo(ReadCardScreenStep.Consent) {
                     copy(
-                        isLoading = false,
+                        // Until the rights and certificate are in there is nothing to consent to.
+                        isLoading = eidConsent == null,
                         isBottomSheetOpen = false
                     )
                 }
             }
 
             Event.OnIssuerInformationClick -> {
+                val eidConsent = viewState.value.eidConsent
                 setEffect {
-                    //TODO to pass the data from the certificate
-                    NavigateToIssuerDetails(
-                        details = IssuerInfo(
-                            issuerName = "Bundesdruckerei",
+                    // The eID consent names the provider from its certificate. The credential's own
+                    // consent, after the read, names the PID provider from its registration certificate.
+                    if (eidConsent != null && viewState.value.currentRoute == CardReaderRoute.CONSENT) {
+                        NavigateToIssuerDetails(details = eidConsent.issuerInfo())
+                    } else {
+                        val details = IssuerInfo(
+                            issuerName = resourceProvider.getString(
+                                R.string.__variable_text_pid_service_provider_var_issuer_name
+                            ),
                             imageRes = R.drawable.bundesdruckerei_logo_squared,
-                            logoUri = null,
-                            address = "Kommandantenstraße 18\n10969 Berlin",
-                            email = "info@bdr.de",
-                            privacyPolicy = "bundesdruckerei.de/de/datenschutz",
-                            certificateValidUntil = "23.05.2030",
                             documentType = DocumentType.PID,
-                        ),
-                    )
+                        )
+                        NavigateToIssuerDetails(
+                            details = viewState.value.pidProvider?.let(details::withProvider) ?: details,
+                        )
+                    }
                 }
             }
 
@@ -620,6 +626,14 @@ class ReadCardViewModel(
             } else {
                 setEffect { Effect.RestartNfcReader }
             }
+        }
+    }
+
+    private fun loadPidProvider() {
+        pidProviderJob?.cancel()
+        pidProviderJob = viewModelScope.launch {
+            val provider = walletCoreDocumentsController.resolvePidProvider() ?: return@launch
+            setState { copy(pidProvider = provider) }
         }
     }
 
@@ -886,7 +900,7 @@ class ReadCardViewModel(
 
             is EidRequest.AccessRights -> {
                 acceptRightsIfReady()
-                setState { copy(isLoading = false) }
+                setState { copy(isLoading = false, eidConsent = request.toConsent()) }
             }
 
             is EidRequest.Pin -> {
@@ -1175,7 +1189,7 @@ class ReadCardViewModel(
         val enteringNfcPrompt = step.toRoute().isNfcPrompt
         setState {
             val next = withStep(step = step, flowType = flowType)
-                .copy(scanStatus = null)
+                .copy(scanStatus = null, pendingRedirect = null)
                 .update()
             // Reset any progress from a previous read so the next one starts clean.
             if (enteringNfcPrompt) next.copy(readingProgress = null) else next
@@ -1331,6 +1345,8 @@ class ReadCardViewModel(
      */
     private fun restartIssuance() {
         // The new issuance brings its own authentication, which the engine starts once this ends.
+        // Its rights and certificate are its own, so the previous ones are not shown for them.
+        setState { copy(eidConsent = null) }
         leaveWorkflow()
         addDocumentsInteractor.cancelIssuance()
         telemetry.endSpan(TelemetryConstants.ISSUANCE)
@@ -1392,11 +1408,31 @@ class ReadCardViewModel(
         ReadCardScreenStep.OnboardingCard,
         ReadCardScreenStep.OnboardingPin,
         ReadCardScreenStep.ProgressSteps,
+        ReadCardScreenStep.NoCardInfo,
         ReadCardScreenStep.NoPinLetterInfo,
         ReadCardScreenStep.TransportPinLetter,
         is ReadCardScreenStep.NfcScanPrompt,
         -> null
     }?.let(resourceProvider::getString)
+
+    private fun citizenOfficeUrl(locale: Locale): Uri =
+        citizenOfficeUrl.buildUpon().fragment(locale.language).build()
+
+    private fun openCitizenOfficeDetour(step: ReadCardScreenStep) {
+        val currentState = viewState.value
+        // A double tap must not make the detour its own return target.
+        if (currentState.currentRoute == step.toRoute()) return
+        transitionTo(step) {
+            copy(
+                isBottomSheetOpen = false,
+                returnTarget = CardReaderReturnTarget(
+                    route = currentState.currentRoute,
+                    flowType = currentState.activeFlowType,
+                    previous = currentState.returnTarget,
+                ),
+            )
+        }
+    }
 
     private fun handleWorkflowFailure(errorCode: String) {
         when (EidFailureRecovery.forErrorCode(errorCode)) {
@@ -1465,11 +1501,7 @@ class ReadCardViewModel(
                     primaryButtonOpensExternalLink = true,
                     onPrimaryButtonClick = {
                         setEffect {
-                            OpenLink(
-                                citizenOfficeUrl.buildUpon()
-                                    .fragment(resourceProvider.getLocale().language)
-                                    .build()
-                            )
+                            OpenLink(citizenOfficeUrl(resourceProvider.getLocale()))
                         }
                     },
                     secondaryButtonTextRes = R.string.global_cancel_button,
@@ -1748,6 +1780,12 @@ class ReadCardViewModel(
                 redirectUrl = redirectUrl,
             )
         }
+    }
+
+    /** Leaves for [page]; the open sheet is closed first, so it is not waiting when the user returns. */
+    private fun openHelp(page: LocalizedUrl) {
+        setState { copy(isBottomSheetOpen = false) }
+        setEffect { Effect.Navigation.NavigateToHelp(page.forLocale(resourceProvider.getLocale())) }
     }
 
 }

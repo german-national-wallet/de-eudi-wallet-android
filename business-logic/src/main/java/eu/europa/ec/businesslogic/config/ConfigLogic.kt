@@ -17,6 +17,7 @@
 package eu.europa.ec.businesslogic.config
 
 import eu.europa.ec.businesslogic.BuildConfig
+import org.sprind.wallet.businesslogic.config.HelpLinks
 import org.sprind.wallet.businesslogic.config.LocalizedUrl
 import org.sprind.wallet.businesslogic.config.OkCertificatePinnerSpec
 import org.sprind.wallet.businesslogic.config.PidIssuerSpec
@@ -72,6 +73,11 @@ interface ConfigLogic {
      */
     val settingsLinks: SettingsLinks get() = environmentConfig.settingsLinks
 
+    /**
+     * The web pages the "?" help buttons open.
+     */
+    val helpLinks: HelpLinks get() = environmentConfig.helpLinks
+
     val credentialCatalogueUrl: LocalizedUrl get() = environmentConfig.credentialCatalogueUrl
 }
 
@@ -126,6 +132,9 @@ abstract class EnvironmentConfig {
     /** Wallet page behind the report-issue actions of the presentation error states. */
     abstract val reportIssueUrl: String
 
+    /** Support form behind "Contact d-you" on error dialogs; the trace ID is appended as `trace_id`. */
+    abstract val supportFormUrl: String
+
     /** Credential catalogue, opened by the dashboard's "add more credentials" teaser. */
     abstract val credentialCatalogueUrl: LocalizedUrl
 
@@ -155,6 +164,9 @@ abstract class EnvironmentConfig {
      * see [SettingsLinks].
      */
     open val settingsLinks: SettingsLinks = SettingsLinks()
+
+    /** The web pages the "?" help buttons open; blank until published, see [HelpLinks]. */
+    open val helpLinks: HelpLinks = HelpLinks()
 
     /**
      * Feature flag base URL. The URL where feature flags can be downloaded is based

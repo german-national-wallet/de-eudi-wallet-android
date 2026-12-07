@@ -76,7 +76,8 @@ class DocumentIssuanceSuccessViewModel(
 
         viewModelScope.launch {
             interactor.getUiItems(
-                documentIds = issuanceSuccessUiConfig.documentIds
+                documentIds = issuanceSuccessUiConfig.documentIds,
+                providerName = issuanceSuccessUiConfig.providerName,
             ).collect { response ->
                 when (response) {
                     is DocumentIssuanceSuccessInteractorGetUiItemsPartialState.Failed -> {

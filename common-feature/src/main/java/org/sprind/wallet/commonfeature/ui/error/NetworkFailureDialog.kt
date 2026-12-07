@@ -67,7 +67,7 @@ fun NetworkFailure.toErrorDialogConfig(
 
         else -> GenericErrorDialogConfig(
             titleRes = R.string.global_timeout_too_many_requests_title,
-            bodyTextRes = R.string.global_timeout_too_many_requests_paragraph,
+            bodyTextRes = R.string.global_timeout_too_many_requests_paragraph_dev,
             // Formatted once, here: a per-app language change while the dialog is up keeps the
             // previous locale's time format, which is accepted for so short-lived a dialog.
             bodyTextArgs = listOf(retryAt.formatAsRetryTime(zone, locale)),

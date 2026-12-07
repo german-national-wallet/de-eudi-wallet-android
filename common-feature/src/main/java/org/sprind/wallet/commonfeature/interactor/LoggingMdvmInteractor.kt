@@ -24,8 +24,10 @@ internal class LoggingMdvmInteractor(
     val logController: LogController,
     val delegate: MdvmInteractor,
 ): MdvmInteractor {
+    private val logTag = "LoggingMdvmInteractor"
+
     override suspend fun mdvmRegistration(forceRenewal: Boolean): MdvmResult<MdvmRegistration> =
         delegate.mdvmRegistration(forceRenewal).also { result ->
-            logController.d(javaClass.simpleName) { "MDVM registration result (forceRenewal=$forceRenewal): $result" }
+            logController.d(logTag) { "MDVM registration result (forceRenewal=$forceRenewal): $result" }
         }
 }

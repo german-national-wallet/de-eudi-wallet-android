@@ -50,6 +50,7 @@ import org.multipaz.document.Document
 import org.multipaz.presentment.CredentialMatchSourceOpenID4VP
 import org.multipaz.presentment.CredentialPresentmentSetOptionMemberMatch
 import org.sprind.wallet.corelogic.model.RelyingPartyRegistrationStatus
+import java.util.Locale
 
 /**
  * A verifier may send a Credential Query with no `claims` - OpenID4VP §6.4.1, meaning "prove you
@@ -91,6 +92,7 @@ class PresentationRequestClaimlessQueryTest {
     fun before() {
         closeable = MockitoAnnotations.openMocks(this)
         whenever(resourceProvider.genericErrorMessage()).thenReturn(mockedGenericErrorMessage)
+        whenever(resourceProvider.getLocale()).thenReturn(Locale.ENGLISH)
         whenever(walletCorePresentationController.events).thenReturn(events)
         interactor = PresentationRequestInteractorImpl(
             resourceProvider = resourceProvider,

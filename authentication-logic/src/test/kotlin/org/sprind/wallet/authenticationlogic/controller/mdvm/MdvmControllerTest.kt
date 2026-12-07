@@ -31,6 +31,7 @@ import org.junit.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
@@ -56,6 +57,7 @@ import org.sprind.wallet.networklogic.mdvm.model.response.MdvmChallengeResponse
 import org.sprind.wallet.networklogic.mdvm.model.response.MdvmRegisterResponse
 import org.sprind.wallet.networklogic.mdvm.model.response.MdvmRenewalResponse
 import org.sprind.wallet.networklogic.trace.TracedIOException
+import org.sprind.wallet.rasplogic.RaspManager
 import java.net.UnknownHostException
 import java.security.KeyPair
 import java.security.KeyStoreException
@@ -66,6 +68,7 @@ class MdvmControllerTest {
     @Mock private lateinit var mdvmKeyManager: MdvmKeyManager
     @Mock private lateinit var signingApiClient: SigningMdvmApiClient
     @Mock private lateinit var doubleSigningApiClient: DoubleSigningMdvmApiClient
+    @Mock private lateinit var raspManager: RaspManager
 
     private lateinit var closeable: AutoCloseable
 
@@ -95,8 +98,20 @@ class MdvmControllerTest {
         cause = UnknownHostException("no dns"),
     )
 
+    private val raspKeyId = "fake rasp key id for test"
+    private val raspChallenge = "fake mdvm_rasp_challenge for test"
+    private val raspResponse = "fake wi_rasp_response for test"
+    private var configuredRaspKeyId = ""
+
     private val subject: MdvmControllerImpl by lazy {
-        MdvmControllerImpl(mdvmApiClient, mdvmKeyManager, configLogic, logController)
+        MdvmControllerImpl(
+            mdvmApiClient,
+            mdvmKeyManager,
+            configLogic,
+            logController,
+            raspManager,
+            configuredRaspKeyId,
+        )
     }
 
     @Before
@@ -112,7 +127,7 @@ class MdvmControllerTest {
 
     @Test
     fun `register returns Failure when challenge request fails`() = runTest {
-        whenever(mdvmApiClient.challenge()).thenReturn(ApiResult.Failure(mdvmErrorResponse))
+        whenever(mdvmApiClient.challenge(anyOrNull())).thenReturn(ApiResult.Failure(mdvmErrorResponse))
 
         val result = subject.register()
 
@@ -124,7 +139,7 @@ class MdvmControllerTest {
         runTest {
             // thenAnswer, because Mockito rejects a checked exception that the suspend function
             // does not declare.
-            whenever(mdvmApiClient.challenge()).thenAnswer { throw unreachable }
+            whenever(mdvmApiClient.challenge(anyOrNull())).thenAnswer { throw unreachable }
 
             val result = subject.register()
 
@@ -288,7 +303,7 @@ class MdvmControllerTest {
 
     @Test
     fun `renewal returns Failure when challenge request fails`() = runTest {
-        whenever(mdvmApiClient.challenge()).thenReturn(ApiResult.Failure(mdvmErrorResponse))
+        whenever(mdvmApiClient.challenge(anyOrNull())).thenReturn(ApiResult.Failure(mdvmErrorResponse))
 
         val result = subject.renewal(mdvmWiId, wiMdvmAuthKeysAlias)
 
@@ -416,7 +431,7 @@ class MdvmControllerTest {
 
     @Test
     fun `renewal returns NO_INTERNET Failure when challenge request throws`() = runTest {
-        whenever(mdvmApiClient.challenge()).thenAnswer { throw unreachable }
+        whenever(mdvmApiClient.challenge(anyOrNull())).thenAnswer { throw unreachable }
 
         val result = subject.renewal(mdvmWiId, wiMdvmAuthKeysAlias)
 
@@ -469,13 +484,113 @@ class MdvmControllerTest {
         assertEquals(mdvmWiId, wiIdCaptor.firstValue)
     }
 
+    @Test
+    fun `register asks for no RASP challenge and sends no RASP fields without a key id`() = runTest {
+        setupHappyPathForRegister()
+
+        subject.register()
+
+        verify(mdvmApiClient).challenge(null)
+        verify(raspManager, never()).respond(any())
+        val request = captureRegisterRequest()
+        assertEquals(null, request.wi_rasp_symk_kid)
+        assertEquals(null, request.wi_rasp_response)
+    }
+
+    @Test
+    fun `register answers the RASP challenge under the configured key id`() = runTest {
+        configuredRaspKeyId = raspKeyId
+        setupHappyPathForRegister(raspChallengeResponse = raspChallenge)
+        whenever(raspManager.respond(raspChallenge)).thenReturn(raspResponse)
+
+        subject.register()
+
+        verify(mdvmApiClient).challenge(raspKeyId)
+        verify(logController, never()).w(any(), any())
+        val request = captureRegisterRequest()
+        assertEquals(raspKeyId, request.wi_rasp_symk_kid)
+        assertEquals(raspResponse, request.wi_rasp_response)
+    }
+
+    @Test
+    fun `register sends the RASP key id with an empty response when there is no answer`() = runTest {
+        configuredRaspKeyId = raspKeyId
+        setupHappyPathForRegister(raspChallengeResponse = raspChallenge)
+        whenever(raspManager.respond(raspChallenge)).thenReturn(null)
+
+        subject.register()
+
+        verify(logController).w(any(), any())
+        val request = captureRegisterRequest()
+        assertEquals(raspKeyId, request.wi_rasp_symk_kid)
+        assertEquals("", request.wi_rasp_response)
+    }
+
+    @Test
+    fun `register warns and sends no RASP fields when the key id gets no RASP challenge`() =
+        runTest {
+            configuredRaspKeyId = raspKeyId
+            setupHappyPathForRegister(raspChallengeResponse = null)
+
+            subject.register()
+
+            verify(raspManager, never()).respond(any())
+            verify(logController).w(any(), any())
+            val request = captureRegisterRequest()
+            assertEquals(null, request.wi_rasp_symk_kid)
+            assertEquals(null, request.wi_rasp_response)
+        }
+
+    @Test
+    fun `register ignores a RASP challenge it did not ask for`() = runTest {
+        setupHappyPathForRegister(raspChallengeResponse = raspChallenge)
+
+        subject.register()
+
+        verify(raspManager, never()).respond(any())
+        val request = captureRegisterRequest()
+        assertEquals(null, request.wi_rasp_symk_kid)
+        assertEquals(null, request.wi_rasp_response)
+    }
+
+    @Test
+    fun `renewal answers the RASP challenge under the configured key id`() = runTest {
+        configuredRaspKeyId = raspKeyId
+        setupHappyPathForRenewal(raspChallengeResponse = raspChallenge)
+        whenever(raspManager.respond(raspChallenge)).thenReturn(raspResponse)
+
+        subject.renewal(mdvmWiId, wiMdvmAuthKeysAlias)
+
+        verify(mdvmApiClient).challenge(raspKeyId)
+        val requestCaptor = argumentCaptor<MdvmRenewalRequest>()
+        verify(doubleSigningApiClient).renewal(
+            request = requestCaptor.capture(),
+            mdvmWiId = any(),
+            authChallenge = any(),
+            skipIntegrityChecks = any(),
+        )
+        assertEquals(raspKeyId, requestCaptor.firstValue.wi_rasp_symk_kid)
+        assertEquals(raspResponse, requestCaptor.firstValue.wi_rasp_response)
+    }
+
+    private suspend fun captureRegisterRequest(): MdvmRegisterRequest {
+        val requestCaptor = argumentCaptor<MdvmRegisterRequest>()
+        verify(signingApiClient).register(
+            request = requestCaptor.capture(),
+            authChallenge = any(),
+            skipIntegrityChecks = any(),
+        )
+        return requestCaptor.firstValue
+    }
+
     private suspend fun setupHappyPathForRegister(
+        raspChallengeResponse: String? = null,
         registerResponse: MdvmApiResult<MdvmRegisterResponse> = ApiResult.Success(
             MdvmRegisterResponse(mdvmWiId, mdvmToken)
         )
     ) {
-        whenever(mdvmApiClient.challenge()).thenReturn(
-            ApiResult.Success(MdvmChallengeResponse(mdvmAuthChallenge))
+        whenever(mdvmApiClient.challenge(anyOrNull())).thenReturn(
+            ApiResult.Success(MdvmChallengeResponse(mdvmAuthChallenge, raspChallengeResponse))
         )
         whenever(mdvmKeyManager.createAuthKeys(challengeNonce)).thenReturn(
             MdvmKeyInfo(wiMdvmAuthKeysAlias, keyPair, listOf(fakeCertificate))
@@ -485,13 +600,14 @@ class MdvmControllerTest {
     }
 
     private suspend fun setupHappyPathForRenewal(
+        raspChallengeResponse: String? = null,
         existingKeys: KeyPair? = keyPair,
         renewalResponse: MdvmApiResult<MdvmRenewalResponse> = ApiResult.Success(
             MdvmRenewalResponse(mdvmToken)
         ),
     ) {
-        whenever(mdvmApiClient.challenge()).thenReturn(
-            ApiResult.Success(MdvmChallengeResponse(mdvmAuthChallenge))
+        whenever(mdvmApiClient.challenge(anyOrNull())).thenReturn(
+            ApiResult.Success(MdvmChallengeResponse(mdvmAuthChallenge, raspChallengeResponse))
         )
         whenever(mdvmKeyManager.getExistingAuthKeys(wiMdvmAuthKeysAlias)).thenReturn(existingKeys)
         if (existingKeys != null) {

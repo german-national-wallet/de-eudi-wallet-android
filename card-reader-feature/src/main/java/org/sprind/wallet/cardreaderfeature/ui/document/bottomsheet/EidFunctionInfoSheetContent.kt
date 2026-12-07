@@ -26,8 +26,8 @@ import org.sprind.wallet.uilogic.component.InfoCard
 import org.sprind.wallet.uilogic.component.InfoCardText
 
 /**
- * The explanation the toolbar's help action opens on the opening step of the issuance flow: what the
- * eID function of the German ID documents is, and where the card PIN it needs comes from.
+ * The explanation the "Uses the eID function" link opens on the opening step of the issuance flow:
+ * what the eID function of the German ID documents is, and where the card PIN it needs comes from.
  *
  * @param onCloseClick dismisses the sheet.
  */

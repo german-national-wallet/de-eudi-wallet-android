@@ -54,7 +54,7 @@ class PidDeletionInteractorImpl(
     private val logController: LogController,
 ) : PidDeletionInteractor {
 
-    private val logTag = this::class.java.simpleName
+    private val logTag = "PidDeletionInteractor"
 
     override fun deletePid(): Flow<DocumentDeletionPartialState> = flow {
         val result = deletePidDocumentsWithRwscaCleanup(

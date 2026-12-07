@@ -55,7 +55,7 @@ fun LoadingScreen(
             when (effect) {
                 is Effect.Navigation.SwitchScreen -> {
                     navController.navigate(effect.screenRoute) {
-                        popUpTo(viewModel.getCallerScreen().screenRoute) {
+                        popUpTo(effect.popUpRoute ?: viewModel.getCallerScreen().screenRoute) {
                             inclusive = true
                         }
                     }

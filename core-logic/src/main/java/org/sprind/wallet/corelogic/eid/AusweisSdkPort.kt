@@ -20,6 +20,7 @@ import android.content.Context
 import android.net.Uri
 import android.nfc.Tag
 import androidx.core.net.toUri
+import com.governikus.ausweisapp.sdkwrapper.card.core.AccessRight
 import com.governikus.ausweisapp.sdkwrapper.card.core.AccessRights
 import com.governikus.ausweisapp.sdkwrapper.card.core.AuthResult
 import com.governikus.ausweisapp.sdkwrapper.card.core.Card
@@ -47,7 +48,7 @@ internal class AusweisSdkPort(
     private val logController: LogController,
 ) : EidSdkPort, WorkflowCallbacks {
 
-    private val logTag = javaClass.simpleName
+    private val logTag = "AusweisSdkPort"
 
     // Each callback is queued the moment it comes, on whatever thread it comes on, so that none is
     // lost while nobody collects and none overtakes another.
@@ -87,6 +88,11 @@ internal class AusweisSdkPort(
     override fun runChangePin() = command("RUN_CHANGE_PIN") { workflowController.startChangePin() }
 
     override fun accept() = command("ACCEPT") { workflowController.accept() }
+
+    override fun requestCertificate() = command("GET_CERTIFICATE") { workflowController.getCertificate() }
+
+    override fun setAccessRights(rights: List<AccessRight>) =
+        command("SET_ACCESS_RIGHTS") { workflowController.setAccessRights(rights) }
 
     override fun setPin(pin: UserPin?) =
         command("SET_PIN", pin) { workflowController.setPin(pin?.toSdkString()) }
@@ -179,9 +185,21 @@ internal class AusweisSdkPort(
         )
     }
 
-    override fun onCertificate(certificateDescription: CertificateDescription) {
-        logController.d(logTag) { "onCertificate, $certificateDescription" }
-    }
+    override fun onCertificate(certificateDescription: CertificateDescription) = signal(
+        SdkSignal.Certificate(
+            with(certificateDescription) {
+                EidCertificate(
+                    subjectName = subjectName,
+                    subjectUrl = subjectUrl?.toString(),
+                    issuerName = issuerName,
+                    issuerUrl = issuerUrl?.toString(),
+                    termsOfUsage = termsOfUsage,
+                    validFrom = validity.effectiveDate.toInstant(),
+                    validUntil = validity.expirationDate.toInstant(),
+                )
+            }
+        )
+    )
 
     override fun onInsertCard(error: String?) {
         error?.let { logController.e(logTag) { "onInsertCard, $it" } }

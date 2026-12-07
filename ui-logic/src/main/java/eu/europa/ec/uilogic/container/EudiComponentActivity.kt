@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
@@ -36,6 +39,7 @@ import eu.europa.ec.uilogic.navigation.helper.DeepLinkAction
 import eu.europa.ec.uilogic.navigation.helper.DeepLinkType
 import eu.europa.ec.uilogic.navigation.helper.handleDeepLinkAction
 import eu.europa.ec.uilogic.navigation.helper.hasDeepLink
+import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.corelogic.util.CoreActions
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.businesslogic.util.SpanAttributes
@@ -44,15 +48,32 @@ import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import org.koin.androidx.compose.KoinAndroidContext
 import org.koin.core.annotation.KoinExperimentalAPI
+import org.sprind.wallet.uilogic.component.dialog.ErrorSupportActions
+import org.sprind.wallet.uilogic.component.dialog.LocalErrorSupportActions
+import org.sprind.wallet.uilogic.component.dialog.supportFormUri
+import java.util.concurrent.atomic.AtomicReference
 
 open class EudiComponentActivity : FragmentActivity() {
 
     private val routerHost: RouterHost by inject()
     private val telemetry: Telemetry by inject()
+    private val configLogic: ConfigLogic by inject()
+
+    private val errorSupportActions by lazy {
+        val environmentConfig = configLogic.environmentConfig
+        ErrorSupportActions(
+            supportFormUri = { traceId -> supportFormUri(environmentConfig.supportFormUrl, traceId) },
+            sendDiagnosticReport = telemetry::sendRecentLogs
+                .takeIf { environmentConfig.logConfig.isRecentLogsBufferEnabled },
+            isDiagnosticReportSent = telemetry::hasSentRecentLogs,
+        )
+    }
 
     private var flowStarted: Boolean = false
 
     internal var pendingDeepLink: Uri? = null
+
+    private var deferredIntent: Intent? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Transparent system bars on every API level; icon contrast is set by ThemeManager.
@@ -76,11 +97,25 @@ open class EudiComponentActivity : FragmentActivity() {
                 color = MaterialTheme.colorScheme.surface
             ) {
                 KoinAndroidContext {
-                    routerHost.StartFlow {
-                        builder(it)
+                    // Building the NavHost hands the activity's intent to NavController.handleDeepLink,
+                    // which matches its data against every navDeepLink in the graph and also builds a
+                    // back stack from its deepLinkIds/deepLinkExtras extras, ahead of the checks in
+                    // handleDeepLink. Take the whole intent out first, so a link only reaches the
+                    // graph through handleDeepLink, which still has to run after StartFlow because it
+                    // uses the NavController. The copy is taken once per composition and handled once.
+                    val launchIntent = remember {
+                        AtomicReference(intent?.let(::Intent).also { setIntent(Intent()) })
+                    }
+                    CompositionLocalProvider(LocalErrorSupportActions provides errorSupportActions) {
+                        routerHost.StartFlow {
+                            builder(it)
+                        }
                     }
                     flowStarted = true
-                    handleDeepLink(intent, coldBoot = true)
+                    handleDeepLink(launchIntent.getAndSet(null), coldBoot = true)
+                    DisposableEffect(Unit) {
+                        onDispose { flowStarted = false }
+                    }
                 }
             }
         }
@@ -88,6 +123,27 @@ open class EudiComponentActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (acceptsDeepLinks()) dispatchDeepLink(intent) else deferredIntent = intent
+    }
+
+    /**
+     * While false, [onNewIntent] keeps the latest link until [resumeDeferredDeepLink] is called.
+     * A subclass that overrides this must call it, or the link is lost.
+     */
+    protected open fun acceptsDeepLinks(): Boolean = true
+
+    protected fun resumeDeferredDeepLink() {
+        val intent = deferredIntent ?: return
+        deferredIntent = null
+        if (flowStarted) {
+            // Redelivered as a new intent: screens pick the link up on the resume that follows it.
+            if (intent.data != null) startActivity(Intent(intent).setComponent(componentName))
+        } else {
+            runPendingDeepLink(intent)
+        }
+    }
+
+    private fun dispatchDeepLink(intent: Intent) {
         if (flowStarted) {
             handleDeepLink(intent)
         } else {

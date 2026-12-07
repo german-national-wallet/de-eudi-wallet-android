@@ -44,6 +44,6 @@ fun CredentialCatalogueScreen(
     WebPageScreen(
         url = route.url,
         onBack = navController::popBackStack,
-        title = stringResource(R.string.overview_credential_teaser_button),
+        title = stringResource(R.string.overview_initial_credential_teaser_label),
     )
 }

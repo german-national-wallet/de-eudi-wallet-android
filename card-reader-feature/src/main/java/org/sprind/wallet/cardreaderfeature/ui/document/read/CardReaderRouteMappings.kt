@@ -47,6 +47,7 @@ internal fun ReadCardScreenStep.toRoute(): CardReaderRoute = when (this) {
     ReadCardScreenStep.OnboardingCard -> CardReaderRoute.ONBOARDING_CARD
     ReadCardScreenStep.OnboardingPin -> CardReaderRoute.ONBOARDING_PIN
     ReadCardScreenStep.ProgressSteps -> CardReaderRoute.PROGRESS_STEPS
+    ReadCardScreenStep.NoCardInfo -> CardReaderRoute.NO_CARD_INFO
     ReadCardScreenStep.NoPinLetterInfo -> CardReaderRoute.NO_PIN_LETTER_INFO
     ReadCardScreenStep.TransportPinLetter -> CardReaderRoute.TRANSPORT_PIN_LETTER
     ReadCardScreenStep.NfcScanPrompt.EidPin -> CardReaderRoute.NFC_SCAN_EID_PIN
@@ -77,6 +78,7 @@ internal fun CardReaderRoute.toStep(): ReadCardScreenStep = when (this) {
     CardReaderRoute.ONBOARDING_CARD -> ReadCardScreenStep.OnboardingCard
     CardReaderRoute.ONBOARDING_PIN -> ReadCardScreenStep.OnboardingPin
     CardReaderRoute.PROGRESS_STEPS -> ReadCardScreenStep.ProgressSteps
+    CardReaderRoute.NO_CARD_INFO -> ReadCardScreenStep.NoCardInfo
     CardReaderRoute.NO_PIN_LETTER_INFO -> ReadCardScreenStep.NoPinLetterInfo
     CardReaderRoute.TRANSPORT_PIN_LETTER -> ReadCardScreenStep.TransportPinLetter
     CardReaderRoute.NFC_SCAN_EID_PIN -> ReadCardScreenStep.NfcScanPrompt.EidPin

@@ -398,6 +398,12 @@ object AppIcons {
         imageVector = null
     )
 
+    val Delete = IconData(
+        resourceId = R.drawable.ic_delete,
+        contentDescriptionId = R.string.content_description_delete_icon,
+        imageVector = null
+    )
+
     val Event = IconData(
         resourceId = R.drawable.ic_event,
         contentDescriptionId = R.string.content_description_event_icon,
@@ -644,7 +650,7 @@ object AppIcons {
         imageVector = null,
     )
 
-    /** A phone showing a Digital ID card, shown when the Digital ID code is locked for good. */
+    /** The Digital ID card with a lock, shown when the Digital ID code is locked for good. */
     val PidLocked = IconData(
         resourceId = R.drawable.pid_locked,
         contentDescriptionId = R.string.content_description_pid_locked,

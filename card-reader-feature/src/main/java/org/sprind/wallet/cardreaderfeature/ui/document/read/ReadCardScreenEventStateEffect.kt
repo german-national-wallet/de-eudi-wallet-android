@@ -25,23 +25,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.AnnotatedString
 import eu.europa.ec.commonfeature.ui.issuer_details.model.IssuerInfo
 import eu.europa.ec.uilogic.component.content.ContentErrorConfig
-import eu.europa.ec.uilogic.component.wrap.WrapModalBottomSheet
 import eu.europa.ec.uilogic.component.dialog.GenericErrorDialogConfig
+import eu.europa.ec.uilogic.component.wrap.WrapModalBottomSheet
 import eu.europa.ec.uilogic.mvi.ViewEvent
 import eu.europa.ec.uilogic.mvi.ViewSideEffect
 import eu.europa.ec.uilogic.mvi.ViewState
-import org.sprind.wallet.uilogic.component.CodeEntryBuffer
-import org.sprind.wallet.uilogic.component.CodeEntryState
-import org.sprind.wallet.uilogic.component.CodeLength
 import org.sprind.wallet.businesslogic.config.EidCardType
 import org.sprind.wallet.cardreaderfeature.domain.CardReaderFlowDefinition
 import org.sprind.wallet.cardreaderfeature.domain.CardReaderFlowType
 import org.sprind.wallet.cardreaderfeature.domain.CardReaderProgress
 import org.sprind.wallet.cardreaderfeature.domain.CardReaderRoute
-import org.sprind.wallet.uilogic.component.CredentialAttribute
 import org.sprind.wallet.cardreaderfeature.domain.CardScanStatus
 import org.sprind.wallet.cardreaderfeature.domain.NfcAntennaPosition
+import org.sprind.wallet.cardreaderfeature.ui.document.consent.EidConsent
+import org.sprind.wallet.uilogic.component.CodeEntryBuffer
+import org.sprind.wallet.uilogic.component.CodeEntryState
+import org.sprind.wallet.uilogic.component.CodeLength
+import org.sprind.wallet.uilogic.component.CredentialAttribute
 import java.util.Locale
+import org.sprind.wallet.corelogic.model.ProviderInfo
 
 /** Where back leads off a detour; [previous] is the detour this one was taken from, if any. */
 data class CardReaderReturnTarget(
@@ -85,6 +87,10 @@ data class State(
     val isCancelFlowDialogVisible: Boolean = false,
     val isRejectIssuanceDialogVisible: Boolean = false,
     val issuedCredentialAttributes: List<CredentialAttribute> = emptyList(),
+    /** What the eID service provider asks to read and its certificate, once the SDK has reported them. */
+    val eidConsent: EidConsent? = null,
+    /** The PID provider from its validated registration certificate, null until resolved or when it has none. */
+    val pidProvider: ProviderInfo? = null,
     val bottomSheetTitle: String? = null,
     val pinState: CodeEntryState = CodeEntryState(CodeEntryBuffer(CodeLength.EID_PIN)),
     val canContinue: Boolean = false,
@@ -93,13 +99,15 @@ data class State(
     // Last reported platform NFC state; refreshed by the screen on every resume.
     // Defaults to enabled so the flow is never gated before the first report.
     val isNfcEnabled: Boolean = true,
-    val nfcAntennaPosition: NfcAntennaPosition = NfcAntennaPosition.MIDDLE,
+    val nfcAntennaPosition: NfcAntennaPosition = NfcAntennaPosition.TOP,
     val scanStatus: CardScanStatus? = null,
     /** How often the scan has asked for the card again, so the sheet can replay its animation. */
     val readyAgainCount: Int = 0,
     val onboardingPin: OnboardingPinConfig = OnboardingPinConfig(),
     /** Set while the patience screen for a slow or overloaded HSM is shown instead of the flow (WD-5013). */
     val hsmDelay: HsmDelay? = null,
+    /** The citizen office finder, while the redirect notice before it waits for an answer. */
+    val pendingRedirect: Uri? = null,
 ) : ViewState {
     /**
      * Updates the active step and refreshes the route-derived metadata that the
@@ -149,7 +157,7 @@ sealed class Event : ViewEvent {
      */
     data class OnResume(
         val isNfcEnabled: Boolean,
-        val nfcAntennaPosition: NfcAntennaPosition = NfcAntennaPosition.MIDDLE,
+        val nfcAntennaPosition: NfcAntennaPosition = NfcAntennaPosition.TOP,
     ) : Event()
     sealed class BottomSheet : Event() {
         data class UpdateBottomSheetState(val isOpen: Boolean) : BottomSheet()
@@ -164,13 +172,26 @@ sealed class Event : ViewEvent {
     data object OnNewPinUpdate : Event()
     data object OnNewPinConfirmUpdate : Event()
 
+    /** The card question was answered with neither a German ID card nor a residence permit. */
+    data object OnNoCardButtonClick : Event()
+
     /**
      * The card PIN question was answered with neither a PIN letter at hand nor a remembered PIN, so
      * the flow can only point the user to a citizen's office.
      */
     data object OnNoPinLetterButtonClick : Event()
+
+    /** The office finder, which names the destination before leaving the app. */
     data class OnSearchCitizenOfficeButtonClick(val locale: Locale) : Event()
-    data object OnCustomerServiceCallButtonClick : Event()
+    data object OnFirstStepsClick : Event()
+
+    /**
+     * The toolbar's "?". Opens the help page of the routes that have one and the route's help sheet
+     * on the others.
+     */
+    data object OnToolbarHelpClick : Event()
+    data object CitizenOfficeRedirectConfirmed : Event()
+    data object CitizenOfficeRedirectDismissed : Event()
     /**
      * The scan was asked for. NFC is only needed from here on, so this is where the flow checks it
      * and sends the user to the system settings when it is off.
@@ -244,12 +265,12 @@ sealed class Effect : ViewSideEffect {
 
         data class NavigateToIssuerDetails(val details: IssuerInfo) : Navigation()
         data class NavigateToPrivacyPolicy(val url: String) : Navigation()
+        data class NavigateToHelp(val url: String) : Navigation()
         data class OpenLink(val uri: Uri) : Navigation()
     }
 
     data object HideKeyboard : Effect()
     data object ShowKeyboard : Effect()
-    data class StartCall(val phoneNumber: String) : Effect()
 
     /**
      * Re-arm NFC reader mode so a card already resting on the sensor is

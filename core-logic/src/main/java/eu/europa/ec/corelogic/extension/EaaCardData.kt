@@ -27,8 +27,8 @@ import java.time.Instant
  * factories defined in [EaaCardDataExtensions.kt].
  *
  * @param id Unique identifier (document id for issued docs, configuration id for offers)
- * @param description Display name of the credential type
- * @param name Display name of the issuer
+ * @param description Display name of the credential
+ * @param name Display name of the provider (issuer)
  * @param backgroundColor CSS color string from issuer metadata, null for default
  * @param backgroundImageUri URI of background image, null if absent
  * @param logoUri URI of issuer logo, null if absent

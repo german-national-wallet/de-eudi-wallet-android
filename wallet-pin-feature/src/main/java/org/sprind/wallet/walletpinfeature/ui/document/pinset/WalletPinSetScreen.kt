@@ -38,12 +38,14 @@ import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
 import eu.europa.ec.uilogic.navigation.IssuanceScreens
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.onEach
+import org.sprind.wallet.uilogic.navigation.HelpPageRoute
 
 
 @Composable
 fun WalletPinSetScreen(
     navController: NavController,
     viewModel: WalletPinSetViewModel,
+    helpUrl: String,
 ) {
     val state: State by viewModel.viewState.collectAsStateWithLifecycle()
 
@@ -60,6 +62,7 @@ fun WalletPinSetScreen(
     Content(
         state = state,
         onEventSend = { viewModel.setEvent(it) },
+        onHelpClick = { navController.navigate(HelpPageRoute(helpUrl)) },
     )
 
     BackHandler(
@@ -88,11 +91,13 @@ private fun onNavigationRequested(
 private fun Content(
     state: State,
     onEventSend: (Event) -> Unit,
+    onHelpClick: () -> Unit = {},
 ) {
     when (state.currentStep) {
         WalletPinStep.Info -> WalletPinSetInfoView(
             modifier = Modifier.padding(top = SPACING_MEDIUM.dp),
             onCloseClick = { onEventSend(Event.OnCloseClicked) },
+            onHelpClick = onHelpClick,
             onContinueClick = {
                 onEventSend(Event.OnContinueAction)
             }

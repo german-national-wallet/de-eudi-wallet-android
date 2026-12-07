@@ -57,7 +57,7 @@ class NetworkFailureDialogTest {
         val config = NetworkFailure.RateLimited(RETRY_AT).toConfig(locale = Locale.GERMANY)
 
         assertEquals(R.string.global_timeout_too_many_requests_title, config.titleRes)
-        assertEquals(R.string.global_timeout_too_many_requests_paragraph, config.bodyTextRes)
+        assertEquals(R.string.global_timeout_too_many_requests_paragraph_dev, config.bodyTextRes)
         assertEquals(listOf("12:05"), config.bodyTextArgs)
         assertEquals(R.string.global_timeout_too_many_requests_prim_button, config.primaryButtonTextRes)
         assertNull(config.errorCode)

@@ -59,6 +59,7 @@ import org.sprind.wallet.businesslogic.config.UserRuntimeConfig
 import org.sprind.wallet.businesslogic.util.SpanAttributes
 import org.sprind.wallet.commonfeature.navigation.cardReaderIssuanceRoute
 import org.sprind.wallet.dashboardfeature.ui.dashboard.CredentialCatalogueRoute
+import org.sprind.wallet.uilogic.navigation.HelpPageRoute
 
 data class State(
     val appVersion: String = "",
@@ -75,6 +76,7 @@ sealed class Event : ViewEvent {
     data object Init : Event()
     data object OpenIssuance : Event()
     data object OpenCredentialCatalogue : Event()
+    data object OpenHelp : Event()
     data class InitDeepLink(val deepLinkUri: Uri?) : Event()
     data object Pop : Event()
     data class CardPressed(val docId: String) : Event()
@@ -83,7 +85,7 @@ sealed class Event : ViewEvent {
     data object DismissError : Event()
     data class IssueDocument(val credentialTypes: Set<CredentialConfigurationIdentifier>) : Event()
     /**
-     * Triggers async resolution of the preferred (beta-first) PID configuration
+     * Triggers async resolution of the preferred PID configuration
      * IDs from the PID issuer, then navigates to the card reader with the resolved
      * subset. Emits an error dialog if the issuer advertises no recognized PID
      * configuration or the metadata fetch fails.
@@ -106,6 +108,8 @@ sealed class Effect : ViewSideEffect {
             Navigation()
 
         data class OpenCredentialCatalogue(val route: CredentialCatalogueRoute) : Navigation()
+
+        data class OpenHelp(val route: HelpPageRoute) : Navigation()
     }
 }
 
@@ -168,6 +172,14 @@ class DashboardViewModel(
                     CredentialCatalogueRoute(
                         url = dashboardInteractor.getCredentialCatalogueUrl()
                             .forLocale(resourceProvider.getLocale())
+                    )
+                )
+            }
+
+            Event.OpenHelp -> setEffect {
+                Effect.Navigation.OpenHelp(
+                    HelpPageRoute(
+                        url = dashboardInteractor.getFirstStepsUrl().forLocale(resourceProvider.getLocale())
                     )
                 )
             }

@@ -24,9 +24,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -60,24 +60,22 @@ import eu.europa.ec.uilogic.component.utils.HSpacer
 import eu.europa.ec.uilogic.component.utils.OneTimeLaunchedEffect
 import eu.europa.ec.uilogic.component.utils.SPACING_EXTRA_MEDIUM
 import eu.europa.ec.uilogic.component.utils.SPACING_LARGE
+import eu.europa.ec.uilogic.component.utils.SPACING_LARGE_32
 import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
 import eu.europa.ec.uilogic.component.utils.SPACING_SMALL
 import eu.europa.ec.uilogic.component.utils.WEIGHT_1
+import eu.europa.ec.uilogic.component.wrap.BannerStyle
 import eu.europa.ec.uilogic.component.wrap.ButtonConfig
 import eu.europa.ec.uilogic.component.wrap.ButtonType
 import eu.europa.ec.uilogic.component.wrap.GenericBottomSheet
 import eu.europa.ec.uilogic.component.wrap.StickyButtonAction
-import eu.europa.ec.uilogic.component.wrap.WrapStickyButton
-import eu.europa.ec.uilogic.component.wrap.stickyBottomInsets
-import org.sprind.wallet.uilogic.component.CodeEntryField
-import org.sprind.wallet.uilogic.component.CodeEntryState
-import org.sprind.wallet.uilogic.component.CodeLength
-import org.sprind.wallet.uilogic.component.codeEntryStateForPreview
 import eu.europa.ec.uilogic.component.wrap.TextConfig
 import eu.europa.ec.uilogic.component.wrap.WrapButton
 import eu.europa.ec.uilogic.component.wrap.WrapIcon
 import eu.europa.ec.uilogic.component.wrap.WrapModalBottomSheet
+import eu.europa.ec.uilogic.component.wrap.WrapStickyButton
 import eu.europa.ec.uilogic.component.wrap.WrapText
+import eu.europa.ec.uilogic.component.wrap.stickyBottomInsets
 import eu.europa.ec.uilogic.extension.openDeepLink
 import eu.europa.ec.uilogic.extension.openInternetSettings
 import eu.europa.ec.uilogic.extension.openUrl
@@ -85,15 +83,18 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import org.sprind.wallet.resourceslogic.theme.values.ThemeTextStyles
-import org.sprind.wallet.uilogic.component.dialog.ConfirmationDialog
-import org.sprind.wallet.designsystem.typography.CustomTypography
-import org.sprind.wallet.uilogic.component.OrganisationRowDefaults
+import org.sprind.wallet.uilogic.component.CodeEntryField
+import org.sprind.wallet.uilogic.component.CodeEntryState
+import org.sprind.wallet.uilogic.component.CodeLength
 import org.sprind.wallet.uilogic.component.ContentNotice
 import org.sprind.wallet.uilogic.component.ContentTemplateBody
 import org.sprind.wallet.uilogic.component.ContentTemplateConfig
 import org.sprind.wallet.uilogic.component.ContentTemplateDefaults
 import org.sprind.wallet.uilogic.component.OrganisationRow
+import org.sprind.wallet.uilogic.component.OrganisationRowDefaults
 import org.sprind.wallet.uilogic.component.ProvideContentTemplateStyle
+import org.sprind.wallet.uilogic.component.codeEntryStateForPreview
+import org.sprind.wallet.uilogic.component.dialog.ConfirmationDialog
 import org.sprind.wallet.uilogic.component.dialog.ConfirmationDialogConfig
 import org.sprind.wallet.uilogic.component.dialog.ConfirmationDialogLink
 import org.sprind.wallet.uilogic.component.dialog.RedirectInfoDialog
@@ -239,7 +240,13 @@ private fun onNavigationRequested(
     when (navigationEffect) {
 
         is Effect.Navigation.SwitchScreen -> {
-            navController.navigate(navigationEffect.screenRoute)
+            navController.navigate(navigationEffect.screenRoute) {
+                navigationEffect.popUpRoute?.let { popUpRoute ->
+                    popUpTo(popUpRoute) {
+                        inclusive = true
+                    }
+                }
+            }
         }
 
         is Effect.Navigation.Pop -> {
@@ -298,6 +305,15 @@ private fun Content(
             }
         }
 
+        state.currentStep == RequestScreenStep.CredentialPreview -> {
+            {
+                CancellableTopAppBar(
+                    onBackClick = { onEventSend(Event.OnBackPressed) },
+                    onCloseClick = onClose,
+                )
+            }
+        }
+
         //if it is null, navigatableAction.Backable it self creates the toolbar with back arrow
         else -> null
     }
@@ -307,7 +323,11 @@ private fun Content(
         genericErrorDialogConfig = state.errorDialog,
         topBar = toolbar,
         isLoading = state.isLoading,
-        loadingText = stringResource(R.string.pid_presentation_loading_title_2),
+        loadingText = if (state.currentStep == RequestScreenStep.Initial) {
+            stringResource(R.string.pid_presentation_loading_credential_title_2)
+        } else {
+            stringResource(R.string.pid_presentation_loading_title_2)
+        },
         onBack = {
             onEventSend(Event.OnBackPressed)
         },
@@ -315,7 +335,6 @@ private fun Content(
             if (state.currentStep == RequestScreenStep.Initial) {
                 RpInfoFooter(
                     paddingValues = paddingValues,
-                    purpose = state.purpose,
                     onRejectPressed = { onEventSend(Event.CancelButtonPressed) },
                     onContinuePressed = { state.onContinueAction() },
                 )
@@ -338,9 +357,14 @@ private fun Content(
 
         if (state.currentStep == RequestScreenStep.Initial) {
             RpInfoBody(
-                modifier = Modifier.padding(paddingValues),
+                // The design sets this title 24dp below the app bar, 8dp lower than the data-consent
+                // step's title.
+                modifier = Modifier
+                    .padding(paddingValues)
+                    .padding(top = SPACING_MEDIUM.dp),
                 title = state.headerConfig.title.orEmpty(),
                 serviceName = state.verifierName,
+                purpose = state.purpose,
             )
         } else {
             // Scrollable main content
@@ -357,7 +381,20 @@ private fun Content(
             ) {
                 ContentHeader(
                     modifier = Modifier.fillMaxWidth(),
-                    config = state.headerConfig,
+                    config = state.headerConfig.copy(
+                        titleTextConfig = TextConfig(
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Left,
+                            maxLines = 5,
+                        )
+                    ),
+                    // The design sets the title 16dp above the card, closer than the other steps.
+                    titleBottomPadding = if (state.currentStep == RequestScreenStep.CredentialPreview) {
+                        SPACING_MEDIUM.dp
+                    } else {
+                        SPACING_LARGE.dp
+                    },
                 )
 
                 when (state.currentStep) {
@@ -368,11 +405,8 @@ private fun Content(
 
                     RequestScreenStep.CredentialPreview -> {
                         CredentialDetailsView(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = SPACING_MEDIUM.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             state = state,
-                            onEventSend = onEventSend
                         )
                     }
 
@@ -431,83 +465,80 @@ private fun Content(
 private fun RpInfoBody(
     title: String,
     serviceName: String?,
+    purpose: String?,
     modifier: Modifier = Modifier,
 ) {
     ProvideContentTemplateStyle(
         style = ContentTemplateDefaults.style.copy(
-            titleTextStyle = CustomTypography.titleMedium,
+            titleTextStyle = MaterialTheme.typography.titleMedium,
         )
     ) {
         ContentTemplateBody(
             modifier = modifier,
-            templateConfig = ContentTemplateConfig(verticalSpacing = TITLE_TO_SERVICE_GAP),
+            templateConfig = ContentTemplateConfig(verticalSpacing = SPACING_LARGE_32.dp),
             title = { Text(title) },
             extraContent = {
-                OrganisationRow(
-                    name = serviceName?.takeIf { it.isNotBlank() }
-                        ?: stringResource(R.string.generic_default_relying_party_name),
-                    icon = AppIcons.Transfer,
-                    style = OrganisationRowDefaults.service,
-                    trailingIcon = AppIcons.Info,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(SPACING_LARGE.dp)) {
+                    OrganisationRow(
+                        name = serviceName?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.generic_default_relying_party_name),
+                        icon = AppIcons.Transfer,
+                        style = OrganisationRowDefaults.service,
+                        trailingIcon = AppIcons.Info,
+                    )
+                    ContentNotice(icon = AppIcons.Info, style = BannerStyle.ACCENTED) {
+                        Column(verticalArrangement = Arrangement.spacedBy(SPACING_SMALL.dp)) {
+                            Text(
+                                text = stringResource(
+                                    if (purpose != null) R.string.pid_presentation_rp_info_label
+                                    else R.string.pid_presentation_rp_info_paragraph_1
+                                ),
+                                style = MaterialTheme.typography.headlineSmall
+                            )
+                            Text(
+                                text = purpose
+                                    ?: stringResource(R.string.pid_presentation_rp_info_paragraph_2),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
+                    }
+                }
             },
         )
     }
 }
 
-private val TITLE_TO_SERVICE_GAP = 36.dp
-
 @Composable
 private fun RpInfoFooter(
     paddingValues: PaddingValues,
-    purpose: String?,
     onRejectPressed: () -> Unit,
     onContinuePressed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.stickyBottomInsets(paddingValues),
-        verticalArrangement = Arrangement.spacedBy(SPACING_LARGE.dp),
+    Row(
+        modifier = modifier
+            .stickyBottomInsets(paddingValues)
+            .fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        ContentNotice {
-            Column(verticalArrangement = Arrangement.spacedBy(SPACING_SMALL.dp)) {
-                Text(
-                    text = stringResource(
-                        if (purpose != null) R.string.pid_presentation_rp_info_label
-                        else R.string.pid_presentation_rp_info_paragraph_1
-                    ),
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Text(
-                    text = purpose ?: stringResource(R.string.pid_presentation_rp_info_paragraph_2),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            WrapStickyButton(
-                action = StickyButtonAction(
-                    text = stringResource(R.string.pid_presentation_rp_info_sec_button),
-                    onClick = onRejectPressed,
-                ),
-                type = ButtonType.SECONDARY,
-                modifier = Modifier.weight(WEIGHT_1),
-            )
-            WrapStickyButton(
-                action = StickyButtonAction(
-                    text = stringResource(R.string.pid_presentation_rp_info_prim_button),
-                    onClick = onContinuePressed,
-                    trailingIcon = AppIcons.ArrowRightLong,
-                ),
-                type = ButtonType.PRIMARY,
-                modifier = Modifier.weight(WEIGHT_1),
-            )
-        }
+        WrapStickyButton(
+            action = StickyButtonAction(
+                text = stringResource(R.string.pid_presentation_rp_info_sec_button),
+                onClick = onRejectPressed,
+            ),
+            type = ButtonType.SECONDARY,
+            modifier = Modifier.weight(WEIGHT_1),
+        )
+        WrapStickyButton(
+            action = StickyButtonAction(
+                text = stringResource(R.string.pid_presentation_rp_info_prim_button),
+                onClick = onContinuePressed,
+                trailingIcon = AppIcons.ArrowRightLong,
+            ),
+            type = ButtonType.PRIMARY,
+            modifier = Modifier.weight(WEIGHT_1),
+        )
     }
 }
 

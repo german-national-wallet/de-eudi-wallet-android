@@ -276,11 +276,17 @@ class HttpTelemetryInterceptorTest {
             logRecordBuilder.setAttribute(REQUEST_BODY_ATTRIBUTE, any<String>())
         }
 
-        // Response header logged
+        // Response headers logged, a header off the allowlist with its value hidden
+        verify {
+            logRecordBuilder.setAttribute(
+                HttpAttributesKeys.httpResponseHeader("Content-Length"),
+                "0"
+            )
+        }
         verify {
             logRecordBuilder.setAttribute(
                 HttpAttributesKeys.httpResponseHeader("X-Test-Header"),
-                "value"
+                RedactedKeys.REDACTED
             )
         }
     }

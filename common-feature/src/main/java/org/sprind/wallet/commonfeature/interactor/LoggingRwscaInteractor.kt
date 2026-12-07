@@ -27,7 +27,7 @@ class LoggingRwscaInteractor(
     private val logController: LogController,
     private val delegate: RwscaInteractor,
 ) : RwscaInteractor {
-    private val logTag = javaClass.simpleName
+    private val logTag = "LoggingRwscaInteractor"
 
     override suspend fun rwscaRegistration(): RwscaResult<RwscaRegistration> {
         val result = delegate.rwscaRegistration()

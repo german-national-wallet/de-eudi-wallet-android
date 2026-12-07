@@ -35,6 +35,7 @@ class CardReaderRouteTest {
         assertEquals(
             listOf(
                 CardReaderRoute.ONBOARDING_CARD,
+                CardReaderRoute.NO_CARD_INFO,
                 CardReaderRoute.NO_PIN_LETTER_INFO,
             ),
             CardReaderRoute.entries.filterNot { it.showsCloseAction },
@@ -74,6 +75,17 @@ class CardReaderRouteTest {
     }
 
     @Test
+    fun `the no card dead end is a detour back to the card question`() {
+        val definition = CardReaderFlowDefinition.forType(CardReaderFlowType.ISSUANCE)
+
+        assertFalse(definition.routes.contains(CardReaderRoute.NO_CARD_INFO))
+        assertEquals(
+            CardReaderBackBehavior.PREVIOUS_ROUTE,
+            definition.navigationPolicyFor(CardReaderRoute.NO_CARD_INFO).backBehavior,
+        )
+    }
+
+    @Test
     fun `the announced journey counts off the four steps in order`() {
         assertEquals(1, CardReaderRoute.CONSENT.journeyStep?.number)
         assertEquals(2, CardReaderRoute.ENTER_PIN.journeyStep?.number)
@@ -91,6 +103,7 @@ class CardReaderRouteTest {
                 CardReaderRoute.ONBOARDING_CARD,
                 CardReaderRoute.ONBOARDING_PIN,
                 CardReaderRoute.PROGRESS_STEPS,
+                CardReaderRoute.NO_CARD_INFO,
                 CardReaderRoute.NO_PIN_LETTER_INFO,
             )
         ))
@@ -99,20 +112,19 @@ class CardReaderRouteTest {
     }
 
     @Test
-    fun `the opening card question offers help`() {
-        assertTrue(CardReaderRoute.ONBOARDING_CARD.hasHelpSheet)
-    }
-
-    @Test
-    fun `routes without an explanation sheet hide the help action`() {
+    fun `only routes whose design has it show the toolbar help action`() {
         assertEquals(
             listOf(
+                CardReaderRoute.ONBOARDING_CARD,
+                CardReaderRoute.NO_CARD_INFO,
+                CardReaderRoute.PROGRESS_STEPS,
                 CardReaderRoute.NO_PIN_LETTER_INFO,
+                CardReaderRoute.CONSENT,
                 CardReaderRoute.NFC_ACTIVATION,
                 CardReaderRoute.ENTER_PUK,
                 CardReaderRoute.COMPLETED,
             ),
-            CardReaderRoute.entries.filterNot { it.hasHelpSheet },
+            CardReaderRoute.entries.filterNot { it.showsToolbarHelpAction },
         )
     }
 }

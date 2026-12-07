@@ -18,8 +18,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.authenticationlogic.model.MdvmError
+import org.sprind.wallet.authenticationlogic.model.toMdvmError
+import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorResponse
 import org.sprind.wallet.authenticationlogic.provider.MdvmAuthContext
 import org.sprind.wallet.authenticationlogic.provider.MdvmAuthContextProvider
+import org.sprind.wallet.authenticationlogic.provider.WalletRevocationConfirmer
 import org.sprind.wallet.businesslogic.controller.crypto.CryptoError
 import org.sprind.wallet.networklogic.common.NetworkFailure
 import org.sprind.wallet.networklogic.common.model.ApiResult
@@ -29,6 +32,8 @@ import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
@@ -68,6 +73,9 @@ class AppAttestationControllerTest {
     @Mock
     private lateinit var mockMdvmAuthPrivateKey: PrivateKey
 
+    @Mock
+    private lateinit var walletRevocationConfirmer: WalletRevocationConfirmer
+
     private lateinit var closeable: AutoCloseable
 
     private val subject: AppAttestationControllerImpl by lazy {
@@ -77,6 +85,7 @@ class AppAttestationControllerTest {
             walletRegistrationStorageController,
             mdvmAuthContextProvider,
             walletAttestationController,
+            walletRevocationConfirmer,
             logController,
             telemetry,
         )
@@ -364,4 +373,78 @@ class AppAttestationControllerTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    // region revocation confirmation
+
+    @Test
+    fun `generateAttestation confirms the revocation on ACCOUNT_REVOKED and emits the original failure`() =
+        runTest {
+            stubUpToAttestationServer(
+                WalletAttestationGenerationFromServerResult.Failure("ACCOUNT_REVOKED", "trace")
+            )
+
+            subject.generateAttestation().test {
+                assertEquals(WalletAttestationGenerationResult.Failure("ACCOUNT_REVOKED", "trace"), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+            verify(walletRevocationConfirmer).confirmRevocation()
+        }
+
+    @Test
+    fun `generateAttestation emits the original failure when the confirmation throws`() = runTest {
+        stubUpToAttestationServer(
+            WalletAttestationGenerationFromServerResult.Failure("ACCOUNT_REVOKED", "trace")
+        )
+        whenever(walletRevocationConfirmer.confirmRevocation()).thenThrow(IllegalStateException("boom"))
+
+        subject.generateAttestation().test {
+            assertEquals(WalletAttestationGenerationResult.Failure("ACCOUNT_REVOKED", "trace"), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `generateAttestation does not confirm on other attestation errors`() = runTest {
+        stubUpToAttestationServer(
+            WalletAttestationGenerationFromServerResult.Failure("WB_ACCOUNT_UNKNOWN", "trace")
+        )
+
+        subject.generateAttestation().test {
+            awaitItem()
+            cancelAndIgnoreRemainingEvents()
+        }
+        verify(walletRevocationConfirmer, never()).confirmRevocation()
+    }
+
+    @Test
+    fun `generateAttestation does not confirm when the MDVM itself refuses with ACCOUNT_REVOKED`() = runTest {
+        stubUpToAttestationServer(
+            WalletAttestationGenerationFromServerResult.Failure("unused", null)
+        )
+        whenever(mdvmAuthContextProvider.getMdvmAuthContext()).thenReturn(
+            ApiResult.Failure(MdvmErrorResponse(code = MdvmErrorType.ACCOUNT_REVOKED.code).toMdvmError())
+        )
+
+        subject.generateAttestation().test {
+            assertEquals("ACCOUNT_REVOKED", (awaitItem() as WalletAttestationGenerationResult.Failure).errorCode)
+            cancelAndIgnoreRemainingEvents()
+        }
+        verifyNoInteractions(walletRevocationConfirmer)
+    }
+
+    private suspend fun stubUpToAttestationServer(result: WalletAttestationGenerationFromServerResult) {
+        whenever(walletRegistrationStorageController.getWalletRegistration()).thenReturn(
+            Result.success(RegistrationData(mockWalletInstanceId, mockWalletInstanceRevocationCode))
+        )
+        whenever(walletRegistrationController.getChallenge()).thenReturn(
+            flowOf(RegistrationChallengePartialState.Success(mockChallenge))
+        )
+        whenever(jwtBuilder.createOAuthClientAttestationJwt(any(), anyOrNull()))
+            .thenReturn(mock<WalletWiaPopSpec>())
+        whenever(
+            walletAttestationController.generateAttestation(any(), any(), any(), any(), any())
+        ).thenReturn(flowOf(result))
+    }
+
+    // endregion
 }

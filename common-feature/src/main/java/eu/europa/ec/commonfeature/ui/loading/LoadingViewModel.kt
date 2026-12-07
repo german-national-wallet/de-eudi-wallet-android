@@ -50,7 +50,14 @@ sealed class Event : ViewEvent {
 
 sealed class Effect : ViewSideEffect {
     sealed class Navigation : Effect() {
-        data class SwitchScreen(val screenRoute: String) : Navigation()
+        /**
+         * Navigates to [screenRoute], first popping the back stack up to [popUpRoute] (inclusive)
+         * when set, otherwise up to the caller screen (inclusive).
+         */
+        data class SwitchScreen(
+            val screenRoute: String,
+            val popUpRoute: String? = null,
+        ) : Navigation()
         data class PopBackStackUpTo(
             val screenRoute: String,
             val inclusive: Boolean
@@ -165,7 +172,10 @@ abstract class LoadingViewModel : MviViewModel<Event, State, Effect>() {
             }
 
             is NavigationType.PushRoute -> setEffect {
-                Effect.Navigation.SwitchScreen(navigationType.route)
+                Effect.Navigation.SwitchScreen(
+                    screenRoute = navigationType.route,
+                    popUpRoute = navigationType.popUpToRoute,
+                )
             }
         }
     }

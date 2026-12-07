@@ -16,40 +16,51 @@
 
 package org.sprind.wallet.pushnotificationsfeature.di
 
+import android.content.Context
+import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.Dispatchers
 import eu.europa.ec.businesslogic.controller.log.LogController
 import org.koin.core.annotation.ComponentScan
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Module
+import org.koin.core.annotation.Single
 import org.sprind.wallet.authenticationlogic.controller.storage.MdvmRegistrationStorageController
 import org.sprind.wallet.authenticationlogic.provider.MdvmAuthContextProvider
-import org.sprind.wallet.commonfeature.interactor.MdvmInteractor
+import org.sprind.wallet.authenticationlogic.provider.WalletRevocationConfirmer
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.businesslogic.controller.storage.PlainPrefsController
 import org.sprind.wallet.networklogic.pushnotifications.api.PushNotificationsApiClient
 import org.sprind.wallet.pushnotificationsfeature.dispatcher.FcmMessageDispatcher
 import org.sprind.wallet.pushnotificationsfeature.interactor.PushNotificationsInteractor
 import org.sprind.wallet.pushnotificationsfeature.interactor.PushNotificationsInteractorImpl
-import org.sprind.wallet.pushnotificationsfeature.service.FcmRegistrationRecovery
+import org.sprind.wallet.pushnotificationsfeature.service.FcmRegistrationSync
 import org.sprind.wallet.pushnotificationsfeature.service.await
 
 @Module
 @ComponentScan("org.sprind.wallet.pushnotificationsfeature")
 class FeaturePushNotificationsModule {
 
-    @Factory
-    fun provideFcmRegistrationRecovery(
+    // Single: FcmRegistrationSync serializes its runs with a mutex held by the instance.
+    @Single
+    fun provideFcmRegistrationSync(
+        context: Context,
         plainPrefsController: PlainPrefsController,
         walletRevocationStore: WalletRevocationStore,
         mdvmRegistrationStorageController: MdvmRegistrationStorageController,
         pushNotificationsInteractor: PushNotificationsInteractor,
         logController: LogController,
-    ): FcmRegistrationRecovery = FcmRegistrationRecovery(
+    ): FcmRegistrationSync = FcmRegistrationSync(
         plainPrefsController = plainPrefsController,
         walletRevocationStore = walletRevocationStore,
         mdvmRegistrationStorageController = mdvmRegistrationStorageController,
         pushNotificationsInteractor = pushNotificationsInteractor,
+        notificationsEnabled = { NotificationManagerCompat.from(context).areNotificationsEnabled() },
+        // FirebaseMessaging.getInstance() is only reached after consent, see FcmRegistrationSync.
         tokenProvider = { FirebaseMessaging.getInstance().token.await() },
+        tokenDeleter = { FirebaseMessaging.getInstance().deleteToken().await() },
+        clock = System::currentTimeMillis,
+        ioDispatcher = Dispatchers.IO,
         logController = logController,
     )
 
@@ -57,14 +68,12 @@ class FeaturePushNotificationsModule {
     fun providePushNotificationsInteractor(
         pushNotificationsApiClient: PushNotificationsApiClient,
         mdvmAuthContextProvider: MdvmAuthContextProvider,
-        mdvmInteractor: MdvmInteractor,
-        walletRevocationStore: WalletRevocationStore,
+        walletRevocationConfirmer: WalletRevocationConfirmer,
         logController: LogController,
     ): PushNotificationsInteractor = PushNotificationsInteractorImpl(
         pushNotificationsApiClient = pushNotificationsApiClient,
         mdvmAuthContextProvider = mdvmAuthContextProvider,
-        mdvmInteractor = mdvmInteractor,
-        walletRevocationStore = walletRevocationStore,
+        walletRevocationConfirmer = walletRevocationConfirmer,
         logController = logController,
     )
 

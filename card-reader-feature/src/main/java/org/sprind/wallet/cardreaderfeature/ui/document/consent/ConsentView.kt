@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package org.sprind.wallet.cardreaderfeature.ui.document.consent
 
 import androidx.compose.foundation.layout.Arrangement
@@ -26,17 +24,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.CollectionItemInfo
@@ -55,7 +50,6 @@ import eu.europa.ec.uilogic.component.BulletPointText
 import eu.europa.ec.uilogic.component.ClickableArea
 import eu.europa.ec.uilogic.component.ListItem
 import eu.europa.ec.uilogic.component.ListItemData
-import eu.europa.ec.uilogic.component.ListItemLeadingContentData
 import eu.europa.ec.uilogic.component.ListItemMainContentData
 import eu.europa.ec.uilogic.component.ListItemTrailingContentData
 import eu.europa.ec.uilogic.component.TextAndIcon
@@ -70,17 +64,14 @@ import eu.europa.ec.uilogic.component.wrap.ButtonType
 import eu.europa.ec.uilogic.component.wrap.TextConfig
 import eu.europa.ec.uilogic.component.wrap.WrapButton
 import eu.europa.ec.uilogic.component.wrap.WrapExpandableCard
-import eu.europa.ec.uilogic.component.wrap.WrapModalBottomSheet
-import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.EidPinBottomSheetContent
-import org.sprind.wallet.cardreaderfeature.ui.document.read.ReadCardBottomSheetConfig
 import org.sprind.wallet.uilogic.component.ContentTemplateBody
 import org.sprind.wallet.uilogic.component.ContentTemplateConfig
 import org.sprind.wallet.uilogic.component.ContentTemplateDefaults
 import org.sprind.wallet.uilogic.component.ProvideContentTemplateStyle
 
 /**
- * The data release the flow asks for before reading the card: what will be read, and from whom the
- * digital ID comes.
+ * The data release the flow asks for before reading the card: what the eID service provider will
+ * read ([claimLabels]), and who it is ([providerName]), both as its certificate and rights say.
  *
  * The answers live in the flow's sticky bottom bar, see
  * [org.sprind.wallet.cardreaderfeature.ui.document.read.CardReaderStickyButtons].
@@ -89,9 +80,7 @@ import org.sprind.wallet.uilogic.component.ProvideContentTemplateStyle
 fun ConsentView(
     modifier: Modifier,
     claimLabels: List<String>,
-    bottomCardSheetConfig: ReadCardBottomSheetConfig,
-    onSetCardPinButtonClick: () -> Unit,
-    onSearchCitizenOfficeButtonClick: () -> Unit,
+    providerName: String?,
     onIssuerTitleClick: () -> Unit,
 ) {
     ProvideContentTemplateStyle(
@@ -108,22 +97,10 @@ fun ConsentView(
             title = { Text(text = stringResource(R.string.pid_issuance_data_consent_title)) },
             body = { Text(text = stringResource(R.string.pid_issuance_data_consent_headline_credential)) },
             extraContent = {
-                ClaimsCard(claimLabels = claimLabels)
-                IssuerSection(onIssuerTitleClick = onIssuerTitleClick)
+                if (claimLabels.isNotEmpty()) ClaimsCard(claimLabels = claimLabels)
+                providerName?.let { IssuerSection(name = it, onIssuerTitleClick = onIssuerTitleClick) }
             },
         )
-    }
-
-    if (bottomCardSheetConfig.isBottomSheetOpen) {
-        WrapModalBottomSheet(
-            onDismissRequest = { bottomCardSheetConfig.onBottomSheetDismissRequest() },
-            sheetState = bottomCardSheetConfig.sheetState
-        ) {
-            EidPinBottomSheetContent(
-                onSetCardPinButtonClick = onSetCardPinButtonClick,
-                onSearchCitizenOfficeButtonClick = onSearchCitizenOfficeButtonClick,
-            )
-        }
     }
 }
 
@@ -257,9 +234,9 @@ private fun ExpandClaimsButton(
     }
 }
 
-/** Who issues the digital ID, and the way to its details. */
+/** The eID service provider, and the way to its certificate. Its certificate carries no logo. */
 @Composable
-private fun IssuerSection(onIssuerTitleClick: () -> Unit) {
+private fun IssuerSection(name: String, onIssuerTitleClick: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(SPACING_SMALL.dp),
@@ -272,10 +249,7 @@ private fun IssuerSection(onIssuerTitleClick: () -> Unit) {
         ListItem(
             item = ListItemData(
                 itemId = "issuer",
-                leadingContentData = ListItemLeadingContentData.Image(
-                    imageRes = R.drawable.bundesdruckerei_logo_squared,
-                ),
-                mainContentData = ListItemMainContentData.Text(ISSUER_NAME),
+                mainContentData = ListItemMainContentData.Text(name),
                 trailingContentData = ListItemTrailingContentData.Icon(
                     iconData = AppIcons.Info,
                     tint = ThemeColors.onBackgroundVariant,
@@ -283,17 +257,12 @@ private fun IssuerSection(onIssuerTitleClick: () -> Unit) {
                 ),
             ),
             onItemClick = { onIssuerTitleClick() },
-            leadingContentScale = ContentScale.Crop,
-
             clickableAreas = listOf(ClickableArea.ENTIRE_ROW),
         )
     }
 }
 
 private const val COLLAPSED_CLAIM_COUNT = 6
-
-// TODO WD-4133: taken from the certificate once the consent carries the issuer it was issued for.
-private const val ISSUER_NAME = "Bundesdruckerei"
 
 @ThemeModeWithGermanAndEnglishPreviews
 @Composable
@@ -311,14 +280,7 @@ private fun ConsentViewPreview() {
                 "Nationality",
                 "Date of birth",
             ),
-            bottomCardSheetConfig = ReadCardBottomSheetConfig(
-                title = "",
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                isBottomSheetOpen = false,
-                onBottomSheetDismissRequest = {},
-            ),
-            onSetCardPinButtonClick = {},
-            onSearchCitizenOfficeButtonClick = {},
+            providerName = "Bundesdruckerei GmbH",
             onIssuerTitleClick = {},
         )
     }

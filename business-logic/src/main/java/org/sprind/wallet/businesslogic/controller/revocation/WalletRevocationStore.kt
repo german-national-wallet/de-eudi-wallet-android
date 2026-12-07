@@ -31,10 +31,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * selective wipe (the wipe enumerates its deletions and never clears all preferences) so a
  * revoked wallet cannot silently re-register as a fresh instance.
  *
- * The recheck-pending flag records that a revocation push arrived but its authenticated renewal
+ * The recheck-pending flag records that a revocation signal arrived but its authenticated renewal
  * did not reach a conclusive MDVM response (e.g. the device was offline, or the encrypted
  * preferences were locked because the user had not unlocked the device recently). It is only
- * ever set by the push handler — the wallet performs no unconditional revocation checks.
+ * ever set by the revocation confirmation, which runs after a revocation push or an
+ * `ACCOUNT_REVOKED` refusal from the rWSCA or the WPB — the wallet performs no unconditional
+ * revocation checks.
  *
  * Both flags live in [PlainPrefsController]: the push handler runs with no user present and
  * must be able to read and write them without the encrypted preferences master key.

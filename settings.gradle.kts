@@ -37,6 +37,10 @@ dependencyResolutionManagement {
     }
 }
 
+file("rasp-logic/repositories.settings.gradle.kts")
+    .takeIf { it.exists() }
+    ?.let { apply(from = it) }
+
 rootProject.name = "wallet"
 
 include(":app")
@@ -73,5 +77,6 @@ include(":feature-flags")
 include(":wallet-pin-feature")
 include(":push-notifications-feature")
 include(":storage-logic")
+include(":rasp-logic")
 include(":revocation-feature")
 include(":onboarding-feature")

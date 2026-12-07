@@ -25,6 +25,7 @@ import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.dependencies
 import project.convention.logic.AppFlavor
 import project.convention.logic.addConfigField
+import project.convention.logic.appLinkHost
 import project.convention.logic.config.LibraryModule
 import project.convention.logic.config.LibraryPluginConfig
 import project.convention.logic.configureFlavors
@@ -81,9 +82,6 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
             val config =
                 extensions.create<LibraryPluginConfig>("moduleConfig", LibraryModule.Unspecified)
 
-            val walletScheme = "eudi-wallet"
-            val walletHost = "*"
-
             val eudiOpenId4VpScheme = "eudi-openid4vp"
             val eudiOpenid4VpHost = "*"
 
@@ -102,9 +100,11 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
             val credentialOfferHaipScheme = "haip-vci"
             val credentialOfferHaipHost = "*"
 
-            // OpenID4VCI authorization redirect: <applicationId>:/authorization, per flavor,
-            // matching iOS (VCI_REDIRECT_URI). Issuers allowlist redirect URIs for
-            // attestation-based clients, so the scheme must be one we own and have registered.
+            // OpenID4VCI authorization redirect: https://<appLinkHost>/authorization, a verified
+            // App Link, so only this flavor's app can receive the authorization code (a custom
+            // scheme can be claimed by any app). Issuers allowlist this URI for
+            // attestation-based clients.
+            val openId4VciAuthorizationScheme = "https"
             val openId4VciAuthorizationPath = "/authorization"
 
             // Warn once per build (from a single module) if the removed flag is still set anywhere.
@@ -123,7 +123,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
             val enableSoftwareKeysProperty =
                 readProperty("enableSoftwareKeys")?.toBooleanStrictOrNull()
 
-            // The App Attestation key id the backend pairs with the secret a shielded
+            // The App Attestation key id the backend pairs with the secret a protected
             // build embeds (WD-5092). Set by the CI build hook; empty on local builds,
             // which then do not announce a key.
             val raspKeyIdProperty = readProperty("raspKeyId").orEmpty()
@@ -159,17 +159,12 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
 
                     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-                    addConfigField("DEEPLINK", "$walletScheme://")
                     addConfigField("EUDI_OPENID4VP_SCHEME", eudiOpenId4VpScheme)
                     addConfigField("MDOC_OPENID4VP_SCHEME", mdocOpenId4VpScheme)
                     addConfigField("OPENID4VP_SCHEME", openId4VpScheme)
                     addConfigField("HAIP_OPENID4VP_SCHEME", haipOpenId4VpScheme)
                     addConfigField("CREDENTIAL_OFFER_SCHEME", credentialOfferScheme)
                     addConfigField("CREDENTIAL_OFFER_HAIP_SCHEME", credentialOfferHaipScheme)
-
-                    // Manifest placeholders for Wallet deepLink
-                    manifestPlaceholders["deepLinkScheme"] = walletScheme
-                    manifestPlaceholders["deepLinkHost"] = walletHost
 
                     // Manifest placeholders used for OpenId4VP
                     manifestPlaceholders["eudiOpenid4vpScheme"] = eudiOpenId4VpScheme
@@ -189,16 +184,16 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
 
                 }
                 configureFlavors(this) { flavor ->
-                    val openId4VciAuthorizationScheme = flavor.applicationId
                     addConfigField("ISSUE_AUTHORIZATION_SCHEME", openId4VciAuthorizationScheme)
+                    addConfigField("ISSUE_AUTHORIZATION_HOST", flavor.appLinkHost)
                     addConfigField("ISSUE_AUTHORIZATION_PATH", openId4VciAuthorizationPath)
                     addConfigField(
                         "ISSUE_AUTHORIZATION_DEEPLINK",
-                        "$openId4VciAuthorizationScheme:$openId4VciAuthorizationPath"
+                        "$openId4VciAuthorizationScheme://${flavor.appLinkHost}$openId4VciAuthorizationPath"
                     )
-                    // Manifest placeholder used for the OpenId4VCI authorization redirect
-                    manifestPlaceholders["openId4VciAuthorizationScheme"] =
-                        openId4VciAuthorizationScheme
+                    // Manifest placeholders for the OpenID4VCI authorization App Link filter.
+                    manifestPlaceholders["appLinkHost"] = flavor.appLinkHost
+                    manifestPlaceholders["openId4VciAuthorizationPath"] = openId4VciAuthorizationPath
                 }
                 configureGradleManagedDevices(this)
             }

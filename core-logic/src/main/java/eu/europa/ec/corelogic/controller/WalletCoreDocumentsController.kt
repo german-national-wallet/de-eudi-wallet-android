@@ -99,6 +99,8 @@ import org.sprind.wallet.analyticslogic.controller.TelemetryConstants
 import org.sprind.wallet.businesslogic.util.SpanAttributes
 import org.sprind.wallet.corelogic.config.PidConfigurationOverridesProvider
 import org.sprind.wallet.corelogic.controller.ReissueDocumentPartialState
+import org.sprind.wallet.corelogic.model.ProviderInfo
+import org.sprind.wallet.corelogic.model.toProviderInfo
 import org.sprind.wallet.corelogic.issuance.isExpiredAuthorization
 import org.sprind.wallet.corelogic.issuance.isGrantRejection
 import org.sprind.wallet.corelogic.issuance.isIssuerMetadataVerificationFailure
@@ -114,6 +116,7 @@ import kotlin.time.Duration.Companion.seconds
 private const val REISSUE_DOCUMENT_LOG_TAG = "reissueDocument: "
 private const val CREDENTIAL_CONFIG_ID_LOG_TAG = "CredentialConfigId"
 private const val ISSUANCE_EVENT_LOG_TAG = "IssuanceEvent"
+private const val PROVIDER_LOG_TAG = "ProviderRegistration"
 
 enum class IssuanceMethod {
     OPENID4VCI
@@ -361,50 +364,36 @@ interface WalletCoreDocumentsController {
     suspend fun resolvePreferredPidConfigurations():
         ResolvePreferredPidConfigurationsPartialState
 
+    /** The PID provider from the registration certificate in its signed metadata, or null if not validated. */
+    suspend fun resolvePidProvider(): ProviderInfo?
+
+    /** The provider of an issued document from its issuer's current registration certificate, or null if not validated. */
+    suspend fun resolveIssuerProvider(documentId: DocumentId): ProviderInfo?
+
     companion object {
         // The configuration IDs that we expect PID Provider to use for mdoc/SD-JWT versions of
         // PID - we decided in WD-2263 to recognize PIDs from these rather than from their
         // respective doctype (mdoc) or VCT (SD-JWT). These values may change over time.
-        val PID_CONFIGURATION_ID_MDOC = CredentialConfigurationIdentifier("pid-mso-mdoc")
-        val PID_CONFIGURATION_ID_MDOC_2_BETA = CredentialConfigurationIdentifier("pid-mso-mdoc_2-beta")
-        val PID_CONFIGURATION_ID_SD_JWT = CredentialConfigurationIdentifier("pid-sd-jwt")
-        val PID_CONFIGURATION_ID_SD_JWT_2_BETA = CredentialConfigurationIdentifier("pid-sd-jwt_2-beta")
+        val PID_CONFIGURATION_ID_MDOC = CredentialConfigurationIdentifier("pid-mso-mdoc_3")
+        val PID_CONFIGURATION_ID_SD_JWT = CredentialConfigurationIdentifier("pid-sd-jwt_3")
 
-        /**
-         * A PID format family (e.g. mso-mdoc, sd-jwt) with an ordered list of known
-         * configuration IDs. Order = preference: the resolver picks the first one
-         * the issuer actually advertises. To add a new beta release, prepend its
-         * ID to [configurationIds] — no other code changes required.
-         */
-        internal data class PidFormatFamily(val configurationIds: List<CredentialConfigurationIdentifier>)
-
-        internal val PID_MSO_MDOC_FAMILY = PidFormatFamily(
-            listOf(
-                PID_CONFIGURATION_ID_MDOC_2_BETA,   // prefer beta v2
-                PID_CONFIGURATION_ID_MDOC,          // fall back to stable
-            )
-        )
-        internal val PID_SD_JWT_FAMILY = PidFormatFamily(
-            listOf(
-                PID_CONFIGURATION_ID_SD_JWT_2_BETA,
-                PID_CONFIGURATION_ID_SD_JWT,
-            )
-        )
-        internal val PID_FORMAT_FAMILIES = listOf(PID_MSO_MDOC_FAMILY, PID_SD_JWT_FAMILY)
-
-        /** All known PID configuration IDs (stable + beta). Used for *detection* only
+        /** All known PID configuration IDs. Used for *detection* only
          *  (e.g. isPid checks, scoped-documents listing), NOT for choosing what to issue. */
         val PIDS_ALL_CONFIGURATION_IDS: Set<CredentialConfigurationIdentifier> =
-            PID_FORMAT_FAMILIES.flatMap { it.configurationIds }.toSet()
+            setOf(PID_CONFIGURATION_ID_MDOC, PID_CONFIGURATION_ID_SD_JWT)
 
+        /**
+         * Per format, picks the FeatureHub override if set, otherwise the hardcoded
+         * configuration ID if the issuer advertises it. A format with neither is left out.
+         */
         internal fun resolvePreferredPidConfigurationIds(
             advertised: Set<CredentialConfigurationIdentifier>,
             mdocOverride: CredentialConfigurationIdentifier? = null,
             sdJwtOverride: CredentialConfigurationIdentifier? = null,
         ): Set<CredentialConfigurationIdentifier> =
-            listOf(PID_MSO_MDOC_FAMILY to mdocOverride, PID_SD_JWT_FAMILY to sdJwtOverride)
-                .mapNotNull { (family, override) ->
-                    override ?: family.configurationIds.firstOrNull { it in advertised }
+            listOf(PID_CONFIGURATION_ID_MDOC to mdocOverride, PID_CONFIGURATION_ID_SD_JWT to sdJwtOverride)
+                .mapNotNull { (configurationId, override) ->
+                    override ?: configurationId.takeIf { it in advertised }
                 }
                 .toSet()
 
@@ -425,7 +414,7 @@ class WalletCoreDocumentsControllerImpl(
     private val resourceProvider: ResourceProvider,
     private val eudiWallet: EudiWallet,
     private val walletCoreConfig: WalletCoreConfig,
-    private val pidIssuerUrl: String,
+    private val pidIssuerUrlProvider: () -> String,
     private val authorizationHandler: AusweisSdkAuthorizationHandler,
     private val hardwareKeyStorageController: HardwareKeyStorageController,
     private val appAttestationController: AppAttestationController,
@@ -436,6 +425,15 @@ class WalletCoreDocumentsControllerImpl(
     private val activityLog: ActivityLogRepository,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : WalletCoreDocumentsController {
+    /**
+     * The PID issuer, read on every use rather than once at construction: dev and sandbox builds can
+     * point the wallet at another PID provider at runtime (debug config), and this singleton outlives
+     * that change. A stale value would treat the new PID provider as a non-PID issuer, dropping the
+     * eID [authorizationHandler] so the authorization opens in the browser.
+     */
+    private val pidIssuerUrl: String
+        get() = pidIssuerUrlProvider()
+
     /**
      * Tracks the issuer currently waiting for an OpenID4VCI authorization callback.
      *
@@ -653,6 +651,29 @@ class WalletCoreDocumentsControllerImpl(
                     it.localizedMessage ?: genericErrorMessage
                 )
             }
+        }
+
+    override suspend fun resolvePidProvider(): ProviderInfo? = withContext(dispatcher) {
+        val configurationIds = (resolvePreferredPidConfigurations()
+            as? ResolvePreferredPidConfigurationsPartialState.Success)
+            ?.configurationIds
+            ?: knownPidConfigurationIds()
+        getManagerForIssuer(pidIssuerUrl)
+            .resolveIssuerRegistration(pidIssuerUrl, configurationIds.map { it.value })
+            .onFailure { logController.w(PROVIDER_LOG_TAG) { "PID provider registration: ${it.message}" } }
+            .getOrNull()
+            .toProviderInfo()
+    }
+
+    override suspend fun resolveIssuerProvider(documentId: DocumentId): ProviderInfo? =
+        withContext(dispatcher) {
+            val manager = getDocumentById(documentId)?.issuerMetadata?.credentialIssuerIdentifier
+                ?.let(::getManagerForIssuer)
+                ?: return@withContext null
+            manager.resolveIssuerRegistration(documentId)
+                .onFailure { logController.w(PROVIDER_LOG_TAG) { "issuer provider registration: ${it.message}" } }
+                .getOrNull()
+                .toProviderInfo()
         }
 
     private fun pidConfigurationOverrides(): Pair<CredentialConfigurationIdentifier?, CredentialConfigurationIdentifier?> {
@@ -1838,17 +1859,21 @@ class WalletCoreDocumentsControllerImpl(
             // endpoint, which breaks the standard browser flow (the PAR and token
             // requests must use the same DPoP key). Fall back to the default Android
             // Keystore DPoP config which uses a single key for the entire flow.
-            // Non-PID issuers get plain JWT proofs when they advertise a `jwt` proof type
-            // without `key_attestations_required`. Per the "key attestations for EAA issuance"
-            // decision the wallet sends no key attestation at the credential endpoint for EAAs:
-            // their credential keys live in the same local key store as the keys already covered
-            // by the wallet attestation, so a key attestation adds no information. Only the PID
-            // issuer, whose keys are rWSCA-backed and carry a real Wallet Trust Evidence, keeps
-            // the attestation proof - which is why this is set here and not globally.
+            // Non-PID issuers get plain JWT proofs only. Per the architecture concept
+            // (31-eaa-issuance: "Initially, the WI will not support key attestations") the wallet
+            // sends no key attestation at the credential endpoint for EAAs: their credential keys
+            // live in the same local key store as the keys already covered by the wallet
+            // attestation, so a key attestation adds no information. An issuer that advertises
+            // only `attestation`, or `jwt` with `key_attestations_required`, therefore fails
+            // before the credential request. Issuers without `proof_types_supported` are not
+            // affected: wallet-core sends them a request without proof before it consults the
+            // profile. Only the PID issuer, whose keys are rWSCA-backed and carry a real Wallet
+            // Trust Evidence, keeps the attestation proof - which is why this is set here and not
+            // globally.
             issuerConfig.copy(
                 authorizationHandler = null,
                 dpopConfig = walletCoreConfig.defaultDPopConfig,
-                issuanceProofProfile = jwtProofWithoutKeyAttestationFirst(issuerConfig.issuanceProofProfile),
+                issuanceProofProfile = jwtProofWithoutKeyAttestationOnly(issuerConfig.issuanceProofProfile),
             )
         }
     }
@@ -1892,11 +1917,17 @@ class WalletCoreDocumentsControllerImpl(
         )
     }
 
-    private fun jwtProofWithoutKeyAttestationFirst(profile: IssuanceProofProfile): IssuanceProofProfile {
+    /**
+     * The proof profile for a non-PID (EAA) issuer: plain JWT proofs only, never a key
+     * attestation (WD-5215). Keeps the issuer config's own `JWT_WITHOUT_KEY_ATTESTATION` entry,
+     * and with it its algorithms, if it has one; every other proof type is dropped.
+     */
+    private fun jwtProofWithoutKeyAttestationOnly(profile: IssuanceProofProfile): IssuanceProofProfile {
         val proofType = IssuanceProofProfile.ProofType.JWT_WITHOUT_KEY_ATTESTATION
-        val (plainJwt, rest) = profile.preferenceOrder.partition { it.proofType == proofType }
         return IssuanceProofProfile.Custom(
-            plainJwt.ifEmpty { listOf(IssuanceProofProfile.ProofTypeConfig(proofType)) } + rest
+            profile.preferenceOrder
+                .filter { it.proofType == proofType }
+                .ifEmpty { listOf(IssuanceProofProfile.ProofTypeConfig(proofType)) }
         )
     }
 }

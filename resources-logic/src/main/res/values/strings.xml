@@ -125,8 +125,6 @@
     <string name="content_description_copy">Copy</string>
 
     <!-- Document Success -->
-    <string name="document_success_header_description_when_error">You successfully shared the information with</string>
-    <string name="document_success_relying_party_default_name">@string/generic_default_relying_party_name</string>
     <string name="document_success_collapsed_supporting_text">@string/generic_view_details</string>
     <string name="document_success_issuance_sticky_button_text">Go to d-you Dashboard</string>
 
@@ -164,9 +162,9 @@
     <string name="request_gender_male">male</string>
     <string name="request_gender_female">female</string>
     <string name="request_element_identifier_not_available">Not available</string>
-    <plurals name="request_detail_data_title">
-        <item quantity="one">%1$d out of %2$d from %3$s</item>
-        <item quantity="other">%1$d out of %2$d from %3$s</item>
+    <plurals name="request_detail_values_count">
+        <item quantity="one">%1$d of %2$d value</item>
+        <item quantity="other">%1$d of %2$d values</item>
     </plurals>
     <string name="request_gender_not_known">Not known</string>
     <string name="request_gender_not_applicable">Not applicable</string>
@@ -204,8 +202,6 @@
     <string name="documents_screen_filters_filter_by_expiry_period_3">Beyond 30 days</string>
     <string name="documents_screen_filters_filter_by_expiry_period_4">Before today (expired)</string>
 
-    <string name="eid_scan_explanation_customer_service_number">0800 123456</string> <!-- TODO update this number -->
-
     <!-- Document Details -->
     <string name="document_details_boolean_item_true_readable_value">yes</string>
     <string name="document_details_boolean_item_false_readable_value">no</string>
@@ -241,7 +237,7 @@
     <string name="content_description_phone_security_shield">A phone carrying a security shield</string>
     <string name="content_description_missing_credential">A credential card with a question mark</string>
     <string name="content_description_missing_pid">ID cards with a question mark</string>
-    <string name="content_description_pid_locked">A phone showing a Digital ID card</string>
+    <string name="content_description_pid_locked">A Digital ID card with a lock</string>
     <string name="content_description_card_pin">Digital ID card with its code</string>
     <string name="content_description_password_visibility">Password visibility</string>
     <string name="content_description_blocked">Blocked</string>
