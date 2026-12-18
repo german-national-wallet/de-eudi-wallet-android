@@ -63,26 +63,6 @@ fun extractValueFromDocumentOrEmpty(
         ?: ""
 }
 
-fun extractFullNameFromDocumentOrEmpty(document: IssuedDocument): String {
-    val firstName = extractValueFromDocumentOrEmpty(
-        document = document,
-        key = DocumentJsonKeys.FIRST_NAME
-    )
-    val lastName = extractValueFromDocumentOrEmpty(
-        document = document,
-        key = DocumentJsonKeys.LAST_NAME
-    )
-    return if (firstName.isNotBlank() && lastName.isNotBlank()) {
-        "$firstName $lastName"
-    } else if (firstName.isNotBlank()) {
-        firstName
-    } else if (lastName.isNotBlank()) {
-        lastName
-    } else {
-        ""
-    }
-}
-
 fun keyIsBase64(key: String): Boolean {
     val listOfBase64Keys = DocumentJsonKeys.BASE64_IMAGE_KEYS
     return listOfBase64Keys.contains(key)

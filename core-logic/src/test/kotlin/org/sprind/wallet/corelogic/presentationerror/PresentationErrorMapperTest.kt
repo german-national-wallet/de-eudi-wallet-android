@@ -32,6 +32,7 @@ import org.sprind.wallet.networklogic.trace.TracedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
+import java.net.URI
 import javax.net.ssl.SSLException
 
 class PresentationErrorMapperTest {
@@ -194,8 +195,8 @@ class PresentationErrorMapperTest {
     }
 
     @Test
-    fun `IllegalStateException with 'Verifier rejected the response' maps to RelyingPartySide REJECTED`() {
-        val throwable = IllegalStateException("Verifier rejected the response")
+    fun `VerifierRejectedException maps to RelyingPartySide REJECTED`() {
+        val throwable = VerifierRejectedException()
 
         val result = mapToPresentationError(throwable, traceId, genericMessage)
 
@@ -205,6 +206,16 @@ class PresentationErrorMapperTest {
             (result as PresentationError.RelyingPartySide).subType,
         )
         assertEquals(PresentationError.RecommendedAction.CONTACT_RELYING_PARTY, result.recommendedAction)
+        assertNull(result.redirectUri)
+    }
+
+    @Test
+    fun `VerifierRejectedException keeps where the verifier asked to send the user`() {
+        val redirectUri = URI("https://verifier.example.invalid/cb?response_code=abc")
+
+        val result = mapToPresentationError(VerifierRejectedException(redirectUri), traceId, genericMessage)
+
+        assertEquals(redirectUri, (result as PresentationError.RelyingPartySide).redirectUri)
     }
 
     @Test

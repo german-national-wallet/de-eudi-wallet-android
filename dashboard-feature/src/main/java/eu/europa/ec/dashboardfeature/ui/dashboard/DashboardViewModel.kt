@@ -23,6 +23,7 @@ import eu.europa.ec.commonfeature.config.OfferUiConfig
 import eu.europa.ec.commonfeature.config.PresentationMode
 import eu.europa.ec.commonfeature.config.RequestUriConfig
 import eu.europa.ec.corelogic.di.getOrCreatePresentationScope
+import eu.europa.ec.corelogic.di.openNewPresentationScope
 import eu.europa.ec.corelogic.controller.ResolvePreferredPidConfigurationsPartialState
 import eu.europa.ec.corelogic.util.CoreActions
 import eu.europa.ec.dashboardfeature.interactor.DashboardInteractor
@@ -213,6 +214,7 @@ class DashboardViewModel(
             }
 
             is Event.OnDynamicPresentation -> {
+                // Not openNewPresentationScope(): the interrupted issuance still needs this scope.
                 getOrCreatePresentationScope()
                 setEffect {
                     Effect.Navigation.SwitchScreen(
@@ -348,7 +350,7 @@ class DashboardViewModel(
                             TelemetryConstants.PRESENTATION,
                             SpanAttributes(mapOf("presentation_request" to uri.toString()))
                         )
-                        getOrCreatePresentationScope()
+                        openNewPresentationScope()
                         generateComposableArguments(
                             mapOf(
                                 RequestUriConfig.serializedKeyName to uiSerializer.toBase64(

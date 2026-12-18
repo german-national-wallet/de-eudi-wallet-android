@@ -23,6 +23,9 @@ enum class CardReaderBackBehavior {
     PREVIOUS_ROUTE,
     EXIT_TO_DASHBOARD,
     DISABLED,
+
+    /** Asks, as the close action does, before the flow is left. */
+    CONFIRM_CANCEL,
 }
 
 /**

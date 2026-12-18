@@ -12,12 +12,17 @@ import eu.europa.ec.eudi.openid4vci.CredentialOfferRequestError.UnableToResolveC
 import eu.europa.ec.eudi.openid4vci.CredentialOfferRequestException
 import eu.europa.ec.eudi.openid4vci.Grants
 import eu.europa.ec.eudi.wallet.EudiWallet
+import eu.europa.ec.eudi.wallet.document.CreateDocumentSettings
+import eu.europa.ec.eudi.wallet.document.DeferredDocument
 import eu.europa.ec.eudi.wallet.document.IssuedDocument
+import eu.europa.ec.eudi.wallet.document.KeyProtectionState
 import eu.europa.ec.eudi.wallet.document.Outcome
 import eu.europa.ec.eudi.wallet.document.UnsignedDocument
 import eu.europa.ec.eudi.wallet.document.format.DocumentFormat
 import eu.europa.ec.eudi.wallet.document.format.MsoMdocFormat
 import eu.europa.ec.eudi.wallet.document.format.SdJwtVcFormat
+import eu.europa.ec.eudi.wallet.issue.openid4vci.DeferredIssueResult
+import eu.europa.ec.eudi.wallet.trust.IssuerNotTrustedException
 import eu.europa.ec.eudi.wallet.issue.openid4vci.IssueEvent
 import eu.europa.ec.eudi.wallet.issue.openid4vci.Offer
 import eu.europa.ec.eudi.wallet.issue.openid4vci.OfferResult
@@ -62,6 +67,8 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import kotlin.time.Instant
+import org.sprind.wallet.networklogic.common.HttpRateLimitedException
 import org.sprind.wallet.networklogic.common.NetworkFailure
 import org.sprind.wallet.corelogic.controller.ReissueDocumentPartialState
 import org.sprind.wallet.corelogic.activity.ActivityCredential
@@ -74,10 +81,19 @@ import org.sprind.wallet.corelogic.activity.newActivityLogEntry
 import org.sprind.wallet.corelogic.config.PidConfigurationOverrides
 import org.sprind.wallet.corelogic.controller.buildAsMetadata
 import org.sprind.wallet.corelogic.controller.buildOffer
-import kotlinx.coroutines.flow.flowOf
+import org.sprind.wallet.corelogic.issuance.CustomTabAuthorizationHandler
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.multipaz.crypto.Algorithm
+import org.multipaz.securearea.AndroidKeystoreSecureArea
 import org.multipaz.securearea.SecureArea
+import org.multipaz.securearea.SecureAreaRepository
 import java.net.SocketTimeoutException
 import java.security.PrivateKey
 import java.security.interfaces.ECPrivateKey
@@ -150,6 +166,7 @@ class WalletCoreDocumentsControllerTest {
             walletCoreConfig = walletCoreConfig,
             pidIssuerUrlProvider = { pidIssuerUrl },
             authorizationHandler = mock(),
+            customTabAuthorizationHandler = customTabAuthorizationHandler,
             hardwareKeyStorageController = hardwareKeyStorageController,
             appAttestationController = appAttestationController,
             logController = logController,
@@ -159,10 +176,15 @@ class WalletCoreDocumentsControllerTest {
             // Runs issuanceEventScope on the test scheduler instead of Dispatchers.IO.
             dispatcher = coroutineRule.testDispatcher,
             activityLog = activityLog,
+            reissuanceTracker = reissuanceTracker,
         )
     }
 
+    private val reissuanceTracker = ReissuanceTracker()
+
     private val activityLog: ActivityLogRepository = mock(ActivityLogRepository::class.java)
+
+    private val customTabAuthorizationHandler = CustomTabAuthorizationHandler { }
 
     @Before
     fun before() {
@@ -287,10 +309,139 @@ class WalletCoreDocumentsControllerTest {
             }
         }
 
-    private fun givenAttestedIssuanceFails(cause: Throwable) {
+    @Test
+    fun `Given one PID format is rate limited, the formats stored after it are deleted and the rate limit is reported once`() =
+        coroutineRule.runTest {
+            val retryAt = Instant.parse("2026-11-27T10:05:00Z")
+            givenAttestedIssuanceSends(
+                IssueEvent.Started(total = 2),
+                IssueEvent.Failure(HttpRateLimitedException(retryAt = retryAt, fromGateway = true)),
+                IssueEvent.Finished(issuedDocuments = listOf(STORED_PID_ID)),
+            )
+            whenever(eudiWallet.deleteDocumentById(STORED_PID_ID)).thenReturn(Outcome.success(null))
+
+            issueAttestedPid().runFlowTest {
+                val state = awaitItem() as IssueDocumentPartialState.Failure
+                assertEquals(NetworkFailure.RateLimited(retryAt), state.networkFailure)
+                expectNoEvents()
+            }
+            verify(eudiWallet).deleteDocumentById(STORED_PID_ID)
+            verify(activityLog, never()).record(any())
+        }
+
+    @Test
+    fun `Given the PID issuance finishes with fewer formats than requested, the stored ones are deleted and it fails`() =
+        coroutineRule.runTest {
+            givenAttestedIssuanceSends(
+                IssueEvent.Started(total = 2),
+                IssueEvent.Finished(issuedDocuments = listOf(STORED_PID_ID)),
+            )
+            whenever(eudiWallet.deleteDocumentById(STORED_PID_ID)).thenReturn(Outcome.success(null))
+
+            issueAttestedPid().runFlowTest {
+                assertTrue(awaitItem() is IssueDocumentPartialState.Failure)
+                expectNoEvents()
+            }
+            verify(eudiWallet).deleteDocumentById(STORED_PID_ID)
+            verify(activityLog, never()).record(any())
+        }
+
+    @Test
+    fun `Given the PID issuance ends with a failure after a format was stored, the stored format is deleted`() =
+        coroutineRule.runTest {
+            // A failure outside the per-document processing ends the issuance without Finished.
+            givenAttestedIssuanceSends(
+                IssueEvent.Started(total = 2),
+                IssueEvent.DocumentIssued(issuedPid(STORED_PID_ID)),
+                IssueEvent.Failure(SocketTimeoutException("timeout")),
+            )
+            whenever(eudiWallet.deleteDocumentById(STORED_PID_ID)).thenReturn(Outcome.success(null))
+
+            issueAttestedPid().runFlowTest {
+                val state = awaitItem() as IssueDocumentPartialState.Failure
+                assertEquals(NetworkFailure.Timeout, state.networkFailure)
+                expectNoEvents()
+            }
+            verify(eudiWallet).deleteDocumentById(STORED_PID_ID)
+        }
+
+    @Test
+    fun `Given a PID format is stored before a failure and Finished follows, it is deleted once`() =
+        coroutineRule.runTest {
+            givenAttestedIssuanceSends(
+                IssueEvent.Started(total = 2),
+                IssueEvent.DocumentIssued(issuedPid(STORED_PID_ID)),
+                IssueEvent.Failure(SocketTimeoutException("timeout")),
+                IssueEvent.Finished(issuedDocuments = listOf(STORED_PID_ID)),
+            )
+            whenever(eudiWallet.deleteDocumentById(STORED_PID_ID)).thenReturn(Outcome.success(null))
+
+            issueAttestedPid().runFlowTest {
+                assertTrue(awaitItem() is IssueDocumentPartialState.Failure)
+                expectNoEvents()
+            }
+            verify(eudiWallet, times(1)).deleteDocumentById(STORED_PID_ID)
+        }
+
+    @Test
+    fun `Given wallet-core reports further failures after the first, only the first is reported`() =
+        coroutineRule.runTest {
+            val retryAt = Instant.parse("2026-11-27T10:05:00Z")
+            givenAttestedIssuanceSends(
+                IssueEvent.Started(total = 2),
+                IssueEvent.Failure(HttpRateLimitedException(retryAt = retryAt, fromGateway = true)),
+                IssueEvent.Failure(RuntimeException("Document creation was cancelled")),
+            )
+
+            issueAttestedPid().runFlowTest {
+                val state = awaitItem() as IssueDocumentPartialState.Failure
+                assertEquals(NetworkFailure.RateLimited(retryAt), state.networkFailure)
+                expectNoEvents()
+            }
+        }
+
+    @Test
+    fun `Given one PID format is deferred and the other failed, the deferred one is deleted and it fails`() =
+        coroutineRule.runTest {
+            givenAttestedIssuanceSends(
+                IssueEvent.Started(total = 2),
+                IssueEvent.DocumentDeferred(deferredPid(STORED_PID_ID)),
+                IssueEvent.Finished(issuedDocuments = listOf(STORED_PID_ID)),
+            )
+            whenever(eudiWallet.deleteDocumentById(STORED_PID_ID)).thenReturn(Outcome.success(null))
+
+            issueAttestedPid().runFlowTest {
+                assertTrue(awaitItem() is IssueDocumentPartialState.Failure)
+                expectNoEvents()
+            }
+            verify(eudiWallet).deleteDocumentById(STORED_PID_ID)
+        }
+
+    @Test
+    fun `Given every PID format is issued, nothing is deleted`() =
+        coroutineRule.runTest {
+            givenAttestedIssuanceSends(
+                IssueEvent.Started(total = 1),
+                IssueEvent.Finished(issuedDocuments = listOf(STORED_PID_ID)),
+            )
+
+            issueAttestedPid().runFlowTest {
+                assertEquals(
+                    IssueDocumentPartialState.Success(documentIds = listOf(STORED_PID_ID)),
+                    awaitItem(),
+                )
+                cancelAndIgnoreRemainingEvents()
+            }
+            verify(eudiWallet, never()).deleteDocumentById(any())
+        }
+
+    private fun givenAttestedIssuanceFails(cause: Throwable) =
+        givenAttestedIssuanceSends(IssueEvent.Failure(cause))
+
+    private fun givenAttestedIssuanceSends(vararg events: IssueEvent) {
         doAnswer { invocation ->
             val callback = invocation.getArgument<OpenId4VciManager.OnIssueEvent>(7)
-            callback(IssueEvent.Failure(cause))
+            events.forEach { callback(it) }
             null
         }.whenever(openId4VciManager).issueDocumentByConfigurationIdentifiersAttested(
             issuerUrl = any(),
@@ -356,6 +507,7 @@ class WalletCoreDocumentsControllerTest {
                         "Re-issuance requires user authorization",
                         failure.errorMessage,
                     )
+                    assertTrue(failure.refreshRejected)
                     cancelAndIgnoreRemainingEvents()
                 }
         }
@@ -394,8 +546,53 @@ class WalletCoreDocumentsControllerTest {
                         "401 Unauthorized",
                         failure.errorMessage,
                     )
+                    assertFalse(failure.refreshRejected)
                     cancelAndIgnoreRemainingEvents()
                 }
+        }
+
+    @Test
+    fun `a re-issuance whose collector has gone is tracked until wallet-core finishes it`() =
+        coroutineRule.runTest {
+            val issuedDocument = mock(IssuedDocument::class.java)
+            whenever(issuedDocument.format).thenReturn(MsoMdocFormat("eu.europa.ec.eudi.pid.1"))
+            whenever(issuedDocument.id).thenReturn("doc-3")
+            stubWalletAttestation()
+            val walletCore = CompletableDeferred<OpenId4VciManager.OnIssueEvent>()
+            doAnswer { invocation ->
+                walletCore.complete(invocation.getArgument(6))
+                null
+            }.whenever(openId4VciManager).reissueDocumentAttested(
+                documentId = eq("doc-3"),
+                walletAttestation = any(),
+                walletWiaPopPublicKey = any(),
+                walletWiaPopPrivateKey = any(),
+                allowAuthorizationFallback = eq(false),
+                executor = anyOrNull(),
+                onIssueEvent = any()
+            )
+
+            val collector = launch { subject.reissueDocument(document = issuedDocument).collect { } }
+            val onIssueEvent = walletCore.await()
+            collector.cancelAndJoin()
+            assertFalse(reissuanceTracker.awaitIdle(30.seconds))
+
+            onIssueEvent(IssueEvent.Finished(listOf("doc-4")))
+            assertTrue(reissuanceTracker.awaitIdle(30.seconds))
+        }
+
+    @Test
+    fun `a re-issuance that never reached wallet-core ends its tracking`() =
+        coroutineRule.runTest {
+            val issuedDocument = mock(IssuedDocument::class.java)
+            whenever(issuedDocument.format).thenReturn(MsoMdocFormat("eu.europa.ec.eudi.pid.1"))
+            whenever(issuedDocument.id).thenReturn("doc-5")
+            whenever(appAttestationController.generateAttestation())
+                .thenReturn(flowOf(WalletAttestationGenerationResult.Failure("WIA_FAILED", traceId = null)))
+
+            subject.reissueDocument(document = issuedDocument).toList()
+
+            assertTrue(reissuanceTracker.awaitIdle(30.seconds))
         }
 
     // TODO: Add explicit test for metadata-missing upstream reissuance errors once error contract is stabilized.
@@ -677,6 +874,147 @@ class WalletCoreDocumentsControllerTest {
         }
 
     @Test
+    fun `Given the issued PID comes from an untrusted issuer, issueDocumentsByOfferUri says the provider is not verified`() =
+        coroutineRule.runTest {
+            val offerUri = "openid-credential-offer://?credential_offer_uri=https://offer.uri"
+            val offer = buildOffer(configIssuerUrl)
+            subject.cacheOffer(offerUri, offer)
+            whenever(resourceProvider.getString(R.string.issuance_issuer_not_verified_error))
+                .thenReturn(ISSUER_NOT_VERIFIED_MESSAGE)
+
+            doAnswer { invocation ->
+                val callback = invocation.getArgument<OpenId4VciManager.OnIssueEvent>(3)
+                callback(IssueEvent.DocumentFailed(untrustedPid(), issuerNotTrusted()))
+                callback(IssueEvent.Finished(emptyList()))
+                null
+            }.whenever(openId4VciManager).issueDocumentByOffer(
+                offer = eq(offer),
+                txCode = anyOrNull(),
+                executor = anyOrNull(),
+                onIssueEvent = any(),
+            )
+
+            subject.issueDocumentsByOfferUri(offerUri = offerUri, txCode = null)
+                .runFlowTest {
+                    val state = awaitItem()
+                    assertTrue(state is IssueDocumentsPartialState.Failure && state.isIssuerNotVerified)
+                    assertEquals(ISSUER_NOT_VERIFIED_MESSAGE, (state as IssueDocumentsPartialState.Failure).errorMessage)
+                    cancelAndIgnoreRemainingEvents()
+                }
+        }
+
+    @Test
+    fun `Given the re-issued PID comes from an untrusted issuer, reissueDocument fails and keeps the document`() =
+        coroutineRule.runTest {
+            val issuedDocument = mock(IssuedDocument::class.java)
+            whenever(issuedDocument.format).thenReturn(MsoMdocFormat("eu.europa.ec.eudi.pid.1"))
+            whenever(issuedDocument.id).thenReturn("doc-3")
+            stubWalletAttestation()
+            whenever(resourceProvider.getString(R.string.issuance_issuer_not_verified_error))
+                .thenReturn(ISSUER_NOT_VERIFIED_MESSAGE)
+
+            doAnswer { invocation ->
+                val callback = invocation.getArgument<OpenId4VciManager.OnIssueEvent>(6)
+                callback(IssueEvent.DocumentFailed(untrustedPid(), issuerNotTrusted()))
+                callback(IssueEvent.Finished(emptyList()))
+                null
+            }.whenever(openId4VciManager).reissueDocumentAttested(
+                documentId = eq("doc-3"),
+                walletAttestation = any(),
+                walletWiaPopPublicKey = any(),
+                walletWiaPopPrivateKey = any(),
+                allowAuthorizationFallback = eq(false),
+                executor = anyOrNull(),
+                onIssueEvent = any()
+            )
+
+            subject.reissueDocument(document = issuedDocument)
+                .runFlowTest {
+                    assertEquals(ReissueDocumentPartialState.InProgress, awaitItem())
+                    // Success(emptyList()) here would make batch refresh drop the document's id.
+                    val outcome = awaitItem()
+                    assertTrue(outcome is ReissueDocumentPartialState.Failure)
+                    assertEquals(ISSUER_NOT_VERIFIED_MESSAGE, (outcome as ReissueDocumentPartialState.Failure).errorMessage)
+                    cancelAndIgnoreRemainingEvents()
+                }
+        }
+
+    @Test
+    fun `Given the re-issued document fails for another reason, reissueDocument fails instead of reporting no documents`() =
+        coroutineRule.runTest {
+            val issuedDocument = mock(IssuedDocument::class.java)
+            whenever(issuedDocument.format).thenReturn(MsoMdocFormat("eu.europa.ec.eudi.pid.1"))
+            whenever(issuedDocument.id).thenReturn("doc-4")
+            stubWalletAttestation()
+
+            doAnswer { invocation ->
+                val callback = invocation.getArgument<OpenId4VciManager.OnIssueEvent>(6)
+                callback(IssueEvent.DocumentFailed(untrustedPid(), IllegalStateException("key creation failed")))
+                callback(IssueEvent.Finished(emptyList()))
+                null
+            }.whenever(openId4VciManager).reissueDocumentAttested(
+                documentId = eq("doc-4"),
+                walletAttestation = any(),
+                walletWiaPopPublicKey = any(),
+                walletWiaPopPrivateKey = any(),
+                allowAuthorizationFallback = eq(false),
+                executor = anyOrNull(),
+                onIssueEvent = any()
+            )
+
+            subject.reissueDocument(document = issuedDocument)
+                .runFlowTest {
+                    assertEquals(ReissueDocumentPartialState.InProgress, awaitItem())
+                    val outcome = awaitItem()
+                    assertTrue(outcome is ReissueDocumentPartialState.Failure)
+                    assertEquals(mockedGenericErrorMessage, (outcome as ReissueDocumentPartialState.Failure).errorMessage)
+                    cancelAndIgnoreRemainingEvents()
+                }
+        }
+
+    @Test
+    fun `Given a deferred PID comes from an untrusted issuer, issueDeferredDocument deletes it and reports the failure`() =
+        coroutineRule.runTest {
+            val deferredDocument = mock(DeferredDocument::class.java)
+            whenever(deferredDocument.id).thenReturn("deferred-1")
+            whenever(deferredDocument.name).thenReturn("PID")
+            whenever(deferredDocument.format).thenReturn(MsoMdocFormat("eu.europa.ec.eudi.pid.1"))
+            whenever(eudiWallet.deleteDocumentById("deferred-1")).thenReturn(Outcome.success(null))
+            whenever(resourceProvider.getString(R.string.issuance_issuer_not_verified_error))
+                .thenReturn(ISSUER_NOT_VERIFIED_MESSAGE)
+
+            doAnswer { invocation ->
+                val callback = invocation.getArgument<OpenId4VciManager.OnDeferredIssueResult>(2)
+                callback(DeferredIssueResult.DocumentFailed(deferredDocument, issuerNotTrusted()))
+                null
+            }.whenever(openId4VciManager).issueDeferredDocument(
+                deferredDocument = eq(deferredDocument),
+                executor = anyOrNull(),
+                onIssueResult = any(),
+            )
+
+            subject.issueDeferredDocument(deferredDocument)
+                .runFlowTest {
+                    val state = awaitItem() as IssueDeferredDocumentPartialState.Failed
+                    assertEquals("deferred-1", state.documentId)
+                    assertEquals(ISSUER_NOT_VERIFIED_MESSAGE, state.errorMessage)
+                    cancelAndIgnoreRemainingEvents()
+                }
+            verify(eudiWallet).deleteDocumentById(eq("deferred-1"))
+        }
+
+    private fun untrustedPid(): UnsignedDocument = mock(UnsignedDocument::class.java).also {
+        whenever(it.id).thenReturn("pid-1")
+        whenever(it.name).thenReturn("PID")
+        whenever(it.format).thenReturn(MsoMdocFormat("eu.europa.ec.eudi.pid.1"))
+    }
+
+    private fun issuerNotTrusted() = IssuerNotTrustedException(
+        "Issuer certificate chain is not trusted",
+        IllegalStateException("The PID signing chain does not lead to a PID Provider trust anchor"),
+    )
+
+    @Test
     fun `Given the offer issuer metadata cannot be verified, resolveDocumentOffer says the provider is not verified`() =
         coroutineRule.runTest {
             val offerUri = "openid-credential-offer://?credential_offer_uri=https://offer.uri"
@@ -852,9 +1190,11 @@ class WalletCoreDocumentsControllerTest {
             // leave that profile alone: PID issuance sends the rWSCA WTE as attestation proof.
             val configCaptor = argumentCaptor<OpenId4VciManager.Config>()
             verify(eudiWallet, atLeast(1)).createOpenId4VciManager(configCaptor.capture(), anyOrNull())
-            // configForIssuer's PID branch is the only one that sets an authorizationHandler;
-            // every non-PID issuer gets null.
-            val pidConfig = configCaptor.allValues.single { it.authorizationHandler != null }
+            // configForIssuer's PID branch is the only one that keeps the eID handler;
+            // every non-PID issuer gets the Custom Tab handler.
+            val pidConfig = configCaptor.allValues.single {
+                it.authorizationHandler != null && it.authorizationHandler !== customTabAuthorizationHandler
+            }
             assertEquals(
                 OpenId4VciManager.IssuanceProofProfile.Etsi,
                 pidConfig.issuanceProofProfile,
@@ -1159,15 +1499,15 @@ class WalletCoreDocumentsControllerTest {
     @Test
     fun `Given both PID config overrides are set, resolvePreferredPidConfigurations returns them without fetching metadata`() =
         coroutineRule.runTest {
-            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_4", sdJwt = "pid-sd-jwt_4")
+            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_5", sdJwt = "pid-sd-jwt_5")
 
             val result = subject.resolvePreferredPidConfigurations()
 
             assertEquals(
                 ResolvePreferredPidConfigurationsPartialState.Success(
                     setOf(
-                        CredentialConfigurationIdentifier("pid-mso-mdoc_4"),
-                        CredentialConfigurationIdentifier("pid-sd-jwt_4"),
+                        CredentialConfigurationIdentifier("pid-mso-mdoc_5"),
+                        CredentialConfigurationIdentifier("pid-sd-jwt_5"),
                     )
                 ),
                 result,
@@ -1178,7 +1518,7 @@ class WalletCoreDocumentsControllerTest {
     @Test
     fun `Given only the mdoc override is set, resolvePreferredPidConfigurations combines it with the advertised sd-jwt`() =
         coroutineRule.runTest {
-            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_4")
+            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_5")
             val metadata = mock(CredentialIssuerMetadata::class.java)
             whenever(metadata.credentialConfigurationsSupported).thenReturn(
                 mapOf(
@@ -1193,7 +1533,7 @@ class WalletCoreDocumentsControllerTest {
             assertEquals(
                 ResolvePreferredPidConfigurationsPartialState.Success(
                     setOf(
-                        CredentialConfigurationIdentifier("pid-mso-mdoc_4"),
+                        CredentialConfigurationIdentifier("pid-mso-mdoc_5"),
                         WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT,
                     )
                 ),
@@ -1204,7 +1544,7 @@ class WalletCoreDocumentsControllerTest {
     @Test
     fun `Given only one override is set and metadata fetch fails, resolvePreferredPidConfigurations returns Failure`() =
         coroutineRule.runTest {
-            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_4")
+            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_5")
             whenever(openId4VciManager.getIssuerMetadata(any()))
                 .thenReturn(Result.failure(IllegalStateException("network down")))
 
@@ -1216,11 +1556,11 @@ class WalletCoreDocumentsControllerTest {
     @Test
     fun `Given a PID config override, getScopedDocuments marks that configuration as PID`() =
         coroutineRule.runTest {
-            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_4")
+            pidConfigurationOverrides = PidConfigurationOverrides(mdoc = "pid-mso-mdoc_5")
             val metadata = mock(CredentialIssuerMetadata::class.java)
             whenever(metadata.credentialConfigurationsSupported).thenReturn(
                 mapOf(
-                    CredentialConfigurationIdentifier("pid-mso-mdoc_4") to pidMdocConfiguration,
+                    CredentialConfigurationIdentifier("pid-mso-mdoc_5") to pidMdocConfiguration,
                     CredentialConfigurationIdentifier("some-eaa") to eu.europa.ec.eudi.openid4vci.MsoMdocCredential(
                         credentialMetadata = null,
                         docType = "org.example.eaa",
@@ -1234,27 +1574,63 @@ class WalletCoreDocumentsControllerTest {
             assertTrue(result is FetchScopedDocumentsPartialState.Success)
             val isPidById = (result as FetchScopedDocumentsPartialState.Success).documents
                 .associate { it.configurationId to it.isPid }
-            assertEquals(mapOf("pid-mso-mdoc_4" to true, "some-eaa" to false), isPidById)
+            assertEquals(mapOf("pid-mso-mdoc_5" to true, "some-eaa" to false), isPidById)
         }
 
+    // WD-5560: a known PID configuration ID alone must not make an offer a PID offer; only the
+    // configured PID Provider may send the wallet down the rWSCA key path.
     @Test
-    fun `isPidOffer is true for a known PID configuration ID from any issuer`() {
-        assertTrue(
-            WalletCoreDocumentsController.isPidOffer(
-                configurationId = WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
-                formatType = null,
-                issuerId = "https://other.issuer.example.com",
-                knownPidConfigurationIds = WalletCoreDocumentsController.PIDS_ALL_CONFIGURATION_IDS,
-                pidIssuerUrl = PID_ISSUER_URL,
+    fun `isPidIssuer ignores a trailing slash on either side and nothing else`() {
+        val pid = "https://pid.example.com"
+        assertTrue(WalletCoreDocumentsController.isPidIssuer(pid, pid))
+        assertTrue(WalletCoreDocumentsController.isPidIssuer("$pid/", pid))
+        assertTrue(WalletCoreDocumentsController.isPidIssuer(pid, "$pid/"))
+        assertFalse(WalletCoreDocumentsController.isPidIssuer("https://other.example.com", pid))
+        assertFalse(WalletCoreDocumentsController.isPidIssuer("$pid/tenant", pid))
+    }
+
+    @Test
+    fun `isPidOffer is false for a known PID configuration ID from another issuer`() {
+        listOf(
+            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC to null,
+            WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC to PID_DOC_TYPE,
+            WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT to null,
+            WalletCoreDocumentsController.PID_CONFIGURATION_ID_SD_JWT to PID_VCT,
+        ).forEach { (configurationId, formatType) ->
+            assertFalse(
+                "configurationId=$configurationId, formatType=$formatType",
+                WalletCoreDocumentsController.isPidOffer(
+                    configurationId = configurationId,
+                    formatType = formatType,
+                    issuerId = FOREIGN_ISSUER_URL,
+                    knownPidConfigurationIds = WalletCoreDocumentsController.PIDS_ALL_CONFIGURATION_IDS,
+                    pidIssuerUrl = PID_ISSUER_URL,
+                )
             )
-        )
+        }
+    }
+
+    @Test
+    fun `isPidOffer is true for a known PID configuration ID from the PID issuer, trailing slash ignored`() {
+        listOf(PID_ISSUER_URL, PID_ISSUER_URL.trimEnd('/')).forEach { issuerId ->
+            assertTrue(
+                "issuerId=$issuerId",
+                WalletCoreDocumentsController.isPidOffer(
+                    configurationId = WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
+                    formatType = null,
+                    issuerId = issuerId,
+                    knownPidConfigurationIds = WalletCoreDocumentsController.PIDS_ALL_CONFIGURATION_IDS,
+                    pidIssuerUrl = PID_ISSUER_URL,
+                )
+            )
+        }
     }
 
     @Test
     fun `isPidOffer is true for an unknown configuration ID with a PID doctype from the PID issuer`() {
         assertTrue(
             WalletCoreDocumentsController.isPidOffer(
-                configurationId = CredentialConfigurationIdentifier("pid-mso-mdoc_4"),
+                configurationId = CredentialConfigurationIdentifier("pid-mso-mdoc_5"),
                 formatType = "eu.europa.ec.eudi.pid.1",
                 issuerId = PID_ISSUER_URL.trimEnd('/'),
                 knownPidConfigurationIds = WalletCoreDocumentsController.PIDS_ALL_CONFIGURATION_IDS,
@@ -1263,7 +1639,7 @@ class WalletCoreDocumentsControllerTest {
         )
         assertTrue(
             WalletCoreDocumentsController.isPidOffer(
-                configurationId = CredentialConfigurationIdentifier("pid-sd-jwt_4"),
+                configurationId = CredentialConfigurationIdentifier("pid-sd-jwt_5"),
                 formatType = "urn:eudi:pid:de:1",
                 issuerId = PID_ISSUER_URL,
                 knownPidConfigurationIds = WalletCoreDocumentsController.PIDS_ALL_CONFIGURATION_IDS,
@@ -1277,7 +1653,7 @@ class WalletCoreDocumentsControllerTest {
         assertEquals(
             false,
             WalletCoreDocumentsController.isPidOffer(
-                configurationId = CredentialConfigurationIdentifier("pid-mso-mdoc_4"),
+                configurationId = CredentialConfigurationIdentifier("pid-mso-mdoc_5"),
                 formatType = "eu.europa.ec.eudi.pid.1",
                 issuerId = "https://other.issuer.example.com",
                 knownPidConfigurationIds = WalletCoreDocumentsController.PIDS_ALL_CONFIGURATION_IDS,
@@ -1298,6 +1674,105 @@ class WalletCoreDocumentsControllerTest {
                 pidIssuerUrl = PID_ISSUER_URL,
             )
         )
+    }
+
+    // ---------------------------------------------------------------------
+    // WD-5560: an offer from an issuer other than the PID Provider must not
+    // reach the rWSCA, even if it uses a known PID configuration ID. Otherwise
+    // the issuer's nonce endpoint is called and the backend HSM creates keys
+    // and signs a Wallet Trust Evidence over a nonce of that issuer's choosing.
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun `Given a pre-authorized offer with a known PID configuration ID from another issuer, keys are not created in the RWSCA`() =
+        coroutineRule.runTest {
+            val offer = buildOffer(FOREIGN_ISSUER_URL, grants = Grants.PreAuthorizedCode("pre-auth-code"))
+
+            val outcome = runCreateSettings(
+                offer = offer,
+                configurationId = WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
+                configuration = pidMdocConfiguration,
+            )
+
+            // No request to the foreign issuer's nonce endpoint ...
+            verify(offer.credentialOffer.credentialIssuerMetadata, never()).nonceEndpoint
+            // ... and the document keys go to the Android Keystore, not the rWSCA.
+            assertFalse(outcome.cancelled)
+            assertEquals(
+                AndroidKeystoreSecureArea.IDENTIFIER,
+                outcome.settings?.secureAreaIdentifier,
+            )
+        }
+
+    @Test
+    fun `Given a pre-authorized offer with a known PID configuration ID from the PID issuer, the RWSCA key path is taken`() =
+        coroutineRule.runTest {
+            // Control case for the test above: proves this setup does reach the rWSCA branch.
+            val offer = buildOffer(PID_ISSUER_URL, grants = Grants.PreAuthorizedCode("pre-auth-code"))
+
+            val outcome = runCreateSettings(
+                offer = offer,
+                configurationId = WalletCoreDocumentsController.PID_CONFIGURATION_ID_MDOC,
+                configuration = pidMdocConfiguration,
+            )
+
+            // The rWSCA branch asks the PID issuer's metadata for its nonce endpoint. The mock
+            // has none, so the issuance is cancelled before any key is created.
+            verify(offer.credentialOffer.credentialIssuerMetadata).nonceEndpoint
+            assertNull(outcome.settings)
+            assertTrue(outcome.cancelled)
+        }
+
+    private class CreateSettingsOutcome {
+        var settings: CreateDocumentSettings? = null
+        var cancelled = false
+        var cancelReason: String? = null
+    }
+
+    /**
+     * Issues [offer] through [WalletCoreDocumentsController.issueDocumentsByOfferUri] and lets
+     * wallet-core ask for the create settings of a single offered document. Returns what the
+     * controller answered.
+     */
+    private suspend fun runCreateSettings(
+        offer: Offer,
+        configurationId: CredentialConfigurationIdentifier,
+        configuration: eu.europa.ec.eudi.openid4vci.CredentialConfiguration,
+    ): CreateSettingsOutcome {
+        val secureAreaRepository = mock(SecureAreaRepository::class.java)
+        whenever(secureAreaRepository.getImplementation(any())).thenReturn(mock(SecureArea::class.java))
+        whenever(eudiWallet.secureAreaRepository).thenReturn(secureAreaRepository)
+        whenever(eudiWallet.keyProtectionState).thenReturn(
+            KeyProtectionState(userAuthenticationRequired = false, useStrongBox = false)
+        )
+
+        val outcome = CreateSettingsOutcome()
+        val event = IssueEvent.DocumentRequiresCreateSettings.OptionalReusePolicy(
+            offeredDocument = Offer.OfferedDocument(offer, configurationId, configuration),
+            resume = { outcome.settings = it },
+            cancel = { reason ->
+                outcome.cancelled = true
+                outcome.cancelReason = reason
+            },
+        )
+        doAnswer { invocation ->
+            invocation.getArgument<OpenId4VciManager.OnIssueEvent>(3)(event)
+            null
+        }.whenever(openId4VciManager).issueDocumentByOffer(
+            offer = eq(offer),
+            txCode = anyOrNull(),
+            executor = anyOrNull(),
+            onIssueEvent = any(),
+        )
+
+        val offerUri = "openid-credential-offer://?credential_offer_uri=https://offer.uri"
+        subject.cacheOffer(offerUri, offer)
+        // The handler runs on the unconfined test dispatcher, so it has finished by the time
+        // the flow is cancelled.
+        subject.issueDocumentsByOfferUri(offerUri = offerUri, txCode = null)
+            .runFlowTest { cancelAndIgnoreRemainingEvents() }
+
+        return outcome
     }
 
     private val pidMdocConfiguration = eu.europa.ec.eudi.openid4vci.MsoMdocCredential(
@@ -1376,6 +1851,22 @@ class WalletCoreDocumentsControllerTest {
             verify(activityLog, never()).record(any())
         }
 
+    private fun issuedPid(id: String): IssuedDocument {
+        val document = mock(IssuedDocument::class.java)
+        whenever(document.id).thenReturn(id)
+        whenever(document.name).thenReturn(PID_DOC_TYPE)
+        whenever(document.format).thenReturn(MsoMdocFormat(PID_DOC_TYPE))
+        return document
+    }
+
+    private fun deferredPid(id: String): DeferredDocument {
+        val document = mock(DeferredDocument::class.java)
+        whenever(document.id).thenReturn(id)
+        whenever(document.name).thenReturn(PID_DOC_TYPE)
+        whenever(document.format).thenReturn(MsoMdocFormat(PID_DOC_TYPE))
+        return document
+    }
+
     private fun deletableDocument(
         id: String = DELETED_DOCUMENT_ID,
         format: DocumentFormat = MsoMdocFormat(DOC_TYPE),
@@ -1390,10 +1881,12 @@ class WalletCoreDocumentsControllerTest {
 }
 
 private const val DELETED_DOCUMENT_ID = "deleted-document"
+private const val STORED_PID_ID = "stored-pid"
 private const val DOC_TYPE = "org.example.sozialpass"
 private const val PID_DOC_TYPE = "eu.europa.ec.eudi.pid.1"
 private const val PID_VCT = "urn:eudi:pid:de:1"
 
 private const val PID_ISSUER_URL = "https://fake.issuer.example.com/"
+private const val FOREIGN_ISSUER_URL = "https://other.issuer.example.com"
 
 private const val ISSUER_NOT_VERIFIED_MESSAGE = "The provider could not be verified"

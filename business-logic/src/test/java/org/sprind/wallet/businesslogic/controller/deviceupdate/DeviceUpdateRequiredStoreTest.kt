@@ -1,0 +1,58 @@
+/*
+ * Copyright (c) 2026 European Commission
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.sprind.wallet.businesslogic.controller.deviceupdate
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class DeviceUpdateRequiredStoreTest {
+
+    private val store = DeviceUpdateRequiredStoreImpl()
+
+    @Test
+    fun `starts unblocked`() {
+        assertNull(store.blockFlow.value)
+    }
+
+    @Test
+    fun `markRequired emits the block`() {
+        store.markRequired(block(DeviceUpdateReason.OUTDATED_PATCH_LEVEL))
+
+        assertEquals(block(DeviceUpdateReason.OUTDATED_PATCH_LEVEL), store.blockFlow.value)
+    }
+
+    @Test
+    fun `a later markRequired replaces the block`() {
+        store.markRequired(block(DeviceUpdateReason.OUTDATED_PATCH_LEVEL))
+        store.markRequired(block(DeviceUpdateReason.OUTDATED_OS_VERSION, traceId = null))
+
+        assertEquals(block(DeviceUpdateReason.OUTDATED_OS_VERSION, traceId = null), store.blockFlow.value)
+    }
+
+    @Test
+    fun `clear removes the block`() {
+        store.markRequired(block(DeviceUpdateReason.DEVICE_VULNERABLE_FIXABLE))
+
+        store.clear()
+
+        assertNull(store.blockFlow.value)
+    }
+
+    private fun block(reason: DeviceUpdateReason, traceId: String? = "trace-${reason.ordinal}") =
+        DeviceUpdateBlock(reason = reason, errorCode = reason.name, traceId = traceId)
+}

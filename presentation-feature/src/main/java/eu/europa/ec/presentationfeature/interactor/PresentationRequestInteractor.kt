@@ -35,22 +35,23 @@ import eu.europa.ec.corelogic.model.DocumentIdentifier
 import eu.europa.ec.corelogic.model.isPid
 import eu.europa.ec.corelogic.model.toDocumentIdentifier
 import eu.europa.ec.corelogic.securearea.exception.RwscaServerException
-import eu.europa.ec.eudi.wallet.document.IssuedDocument
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
 import org.sprind.wallet.corelogic.presentationerror.mapToPresentationError
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.withTimeoutOrNull
+import org.sprind.wallet.corelogic.model.ProviderInfo
 import org.sprind.wallet.corelogic.model.RelyingPartyRegistrationStatus
 import org.sprind.wallet.corelogic.model.forLocale
+import org.sprind.wallet.corelogic.model.provider
 import org.sprind.wallet.corelogic.model.rejectsRequest
 import org.sprind.wallet.corelogic.model.reportUri
 import org.sprind.wallet.corelogic.model.serviceProviderUri
 import org.sprind.wallet.corelogic.model.supportUri
+import org.sprind.wallet.corelogic.model.hasNoCredentialValidAt
+import org.sprind.wallet.corelogic.model.isReissuablePid
 import java.net.URI
-import kotlin.time.Clock
 
 sealed class PresentationRequestInteractorPartialState {
     data class Success(
@@ -61,6 +62,8 @@ sealed class PresentationRequestInteractorPartialState {
         val reportUri: String? = null,
         val supportUri: String? = null,
         val serviceProviderUri: String? = null,
+        /** The relying party as its validated certificate describes it, for the service details screen. */
+        val relyingParty: ProviderInfo? = null,
     ) : PresentationRequestInteractorPartialState()
 
     /**
@@ -74,6 +77,24 @@ sealed class PresentationRequestInteractorPartialState {
         val verifierIsTrusted: Boolean,
         val missingPid: Boolean = false,
     ) : PresentationRequestInteractorPartialState()
+
+    /**
+     * Only a valid PID is missing, and the wallet holds one it can re-issue with the refresh
+     * token (expired or used up). See [PresentationRequestInteractor.refreshPidAndRematch].
+     */
+    data class PidRefreshRequired(
+        val verifierName: String?,
+        val verifierIsTrusted: Boolean,
+        val purpose: String? = null,
+        val reportUri: String? = null,
+        val supportUri: String? = null,
+        val serviceProviderUri: String? = null,
+        /** As in [Success]. */
+        val relyingParty: ProviderInfo? = null,
+    ) : PresentationRequestInteractorPartialState()
+
+    /** The PID refresh failed for a reason a retry may overcome, e.g. no connection. */
+    data class PidRefreshFailed(val error: String) : PresentationRequestInteractorPartialState()
 
     /** The wallet holds the requested credentials, but not the claims the request needs. */
     data class Unsatisfiable(
@@ -173,6 +194,17 @@ interface PresentationRequestInteractor {
      * A failure is non-disruptive: the caller should log it but still complete the presentation.
      */
     suspend fun reissueLowBatchDocumentsIfNeeded(): String?
+
+    /**
+     * Re-issues the PIDs with the refresh token and matches the request again (spec 22, steps 014
+     * and 017), after [PresentationRequestInteractorPartialState.PidRefreshRequired]. Must be called
+     * while the rWSCA PIN session is open.
+     *
+     * @return the request as matched now; [PresentationRequestInteractorPartialState.NoData] with
+     * `missingPid` when the issuer refused the refresh token, so the PID has to be added with the
+     * eID card; [PresentationRequestInteractorPartialState.PidRefreshFailed] when it may be retried.
+     */
+    suspend fun refreshPidAndRematch(): PresentationRequestInteractorPartialState
 }
 
 class PresentationRequestInteractorImpl(
@@ -181,6 +213,7 @@ class PresentationRequestInteractorImpl(
     private val walletCoreDocumentsController: WalletCoreDocumentsController,
     private val walletPinUnBlockTimeStorageController: WalletPinUnBlockTimeStorageController,
     private val logController: LogController,
+    private val reissuanceTracker: ReissuanceTracker,
 ) : PresentationRequestInteractor {
 
     private val logTag = "PresentationRequestInteractor"
@@ -227,7 +260,9 @@ class PresentationRequestInteractorImpl(
             )
         }
 
-    private suspend fun TransferEventPartialState.RequestReceived.toPartialState() = when {
+    private suspend fun TransferEventPartialState.RequestReceived.toPartialState(
+        allowPidRefresh: Boolean = true,
+    ): PresentationRequestInteractorPartialState = when {
         // First, so a rejected request never reaches the consent screen.
         relyingPartyRegistration.rejectsRequest -> {
             rejectRequest(
@@ -241,14 +276,27 @@ class PresentationRequestInteractorImpl(
         // Credential Query without `claims` asks for a presentation that
         // discloses nothing beyond holding the credential, which is a request
         // the user still has to consent to.
-        // An expired PID is never matched, so it lands here too; it is checked
-        // first because holdsRequestedCredentials still counts it as held.
+        // An expired or used-up PID is never matched, so it lands here too; it is
+        // checked first because holdsRequestedCredentials still counts it as held.
         requestData.isEmpty() && isMissingRequiredPid(requestedCredentialSets) ->
-            PresentationRequestInteractorPartialState.NoData(
-                verifierName = verifierName,
-                verifierIsTrusted = verifierIsTrusted,
-                missingPid = true,
-            )
+            if (allowPidRefresh && refreshingPidWouldSatisfy(requestedCredentialSets)) {
+                PresentationRequestInteractorPartialState.PidRefreshRequired(
+                    verifierName = verifierName,
+                    verifierIsTrusted = verifierIsTrusted,
+                    purpose = purpose(),
+                    reportUri = relyingPartyRegistration.reportUri,
+                    supportUri = relyingPartyRegistration.supportUri,
+                    serviceProviderUri = relyingPartyRegistration.serviceProviderUri,
+
+                    relyingParty = relyingPartyRegistration.provider,
+                )
+            } else {
+                PresentationRequestInteractorPartialState.NoData(
+                    verifierName = verifierName,
+                    verifierIsTrusted = verifierIsTrusted,
+                    missingPid = true,
+                )
+            }
 
         requestData.isEmpty() && holdsRequestedCredentials(requestedCredentialSets) ->
             PresentationRequestInteractorPartialState.Unsatisfiable(
@@ -282,13 +330,11 @@ class PresentationRequestInteractorImpl(
                         documentsDomain = documentsDomain,
                         resourceProvider = resourceProvider,
                     ),
-                    purpose = (relyingPartyRegistration
-                            as? RelyingPartyRegistrationStatus.WithinRegisteredScope)
-                        ?.purpose
-                        ?.forLocale(resourceProvider.getLocale()),
+                    purpose = purpose(),
                     reportUri = relyingPartyRegistration.reportUri,
                     supportUri = relyingPartyRegistration.supportUri,
                     serviceProviderUri = relyingPartyRegistration.serviceProviderUri,
+                    relyingParty = relyingPartyRegistration.provider,
                 )
             } else {
                 PresentationRequestInteractorPartialState.NoData(
@@ -300,22 +346,27 @@ class PresentationRequestInteractorImpl(
         }
     }
 
+    private fun TransferEventPartialState.RequestReceived.purpose(): String? =
+        (relyingPartyRegistration as? RelyingPartyRegistrationStatus.WithinRegisteredScope)
+            ?.purpose
+            ?.forLocale(resourceProvider.getLocale())
+
     /**
-     * Whether a valid PID is all the wallet lacks: the wallet holds no PID or only expired ones,
-     * the request cannot be satisfied without one (some required credential set has no option
-     * that does without it), and adding one would satisfy every required set. When something else
-     * is missing too, adding the Digital ID alone would not help, so it is not reported as a
-     * missing PID.
+     * Whether a valid PID is all the wallet lacks: the PID formats it holds with a valid credential
+     * (not expired, not used up) do not satisfy the request, the request cannot be satisfied
+     * without a PID (some required credential set has no option that does without it), and adding
+     * one would satisfy every required set. When something else is missing too, adding the
+     * Digital ID alone would not help, so it is not reported as a missing PID.
      */
     private suspend fun isMissingRequiredPid(requestedSets: List<RequestedCredentialSet>?): Boolean {
         if (requestedSets.isNullOrEmpty()) return false
         val heldTypes = walletCoreDocumentsController.getAllIssuedDocuments()
             .mapNotNull { document ->
                 document.toDocumentIdentifier()
-                    .takeUnless { it.isPid && document.isExpired() }
+                    .takeUnless { it.isPid && document.hasNoCredentialValidAt() }
             }
             .toSet()
-        if (heldTypes.any { it.isPid }) return false
+        if (requestedSets.areSatisfiedBy(heldTypes)) return false
 
         val requiresPid = requestedSets.filter { it.required }.any { set ->
             set.options.isNotEmpty() && set.options.all { option ->
@@ -337,15 +388,20 @@ class PresentationRequestInteractorImpl(
         return requestedSets.areSatisfiedBy(heldTypes)
     }
 
-    /**
-     * Whether every credential of the document has expired. Not [IssuedDocument.getValidUntil]:
-     * it only reads a credential that is valid now, so it fails for exactly these documents. A
-     * document without credentials does not count as expired.
-     */
-    private suspend fun IssuedDocument.isExpired(): Boolean {
-        val credentials = getCredentials()
-        val now = Clock.System.now()
-        return credentials.isNotEmpty() && credentials.all { it.validUntil < now }
+    /** Whether re-issuing the PIDs the wallet can no longer present would satisfy the request. */
+    private suspend fun refreshingPidWouldSatisfy(requestedSets: List<RequestedCredentialSet>?): Boolean {
+        if (requestedSets.isNullOrEmpty()) return false
+        val validTypes = mutableSetOf<DocumentIdentifier>()
+        val refreshableTypes = mutableSetOf<DocumentIdentifier>()
+        walletCoreDocumentsController.getAllIssuedDocuments().forEach { document ->
+            val type = document.toDocumentIdentifier()
+            when {
+                !document.hasNoCredentialValidAt() -> validTypes += type
+                document.isReissuablePid -> refreshableTypes += type
+            }
+        }
+        return refreshableTypes.isNotEmpty() &&
+            requestedSets.areSatisfiedBy(validTypes + refreshableTypes)
     }
 
     /** The identifiers of the credentials the wallet holds. */
@@ -470,48 +526,38 @@ class PresentationRequestInteractorImpl(
     override fun isLastPinTry(): Boolean =
         walletPinUnBlockTimeStorageController.retrieveRemainingTries() == 1
 
-    override suspend fun reissueLowBatchDocumentsIfNeeded(): String? {
-        return try {
-            var failureMessage: String? = null
-            val completed = withTimeoutOrNull(REISSUE_TIMEOUT) {
-                reissueLowBatchDocumentsFlow(
-                    walletCorePresentationController = walletCorePresentationController,
-                    walletCoreDocumentsController = walletCoreDocumentsController,
-                    logController = logController,
-                ).collect { state ->
-                    when (state) {
-                        is PresentationLoadingReissuePartialState.Failure -> {
-                            failureMessage = state.error
-                        }
+    override suspend fun reissueLowBatchDocumentsIfNeeded(): String? =
+        reissueLowBatchDocumentsFlow(
+            walletCorePresentationController = walletCorePresentationController,
+            walletCoreDocumentsController = walletCoreDocumentsController,
+            reissuanceTracker = reissuanceTracker,
+            logController = logController,
+        ).awaitReissue(label = "Batch reissue", logController = logController, genericErrorMessage = genericErrorMsg)
+            ?.message
 
-                        is PresentationLoadingReissuePartialState.UserAuthenticationRequired -> {
-                            // PID reissue is authorized by the still-open rWSCA PIN session, so this
-                            // device-biometric branch is not expected on the request path. Cancel it
-                            // rather than hang waiting for a prompt that will never be shown.
-                            logController.d(logTag) { "Unexpected device auth during reissue; cancelling" }
-                            state.resultHandler.onAuthenticationError()
-                        }
-
-                        PresentationLoadingReissuePartialState.NotNeeded,
-                        PresentationLoadingReissuePartialState.Success -> Unit
-                    }
-                }
-            }
-
-            if (completed == null) {
-                "Batch reissue timed out after $REISSUE_TIMEOUT".also {
-                    logController.d(logTag) { it }
-                }
-            } else {
-                failureMessage?.also { logController.d(logTag) { "Batch reissue failed: $it" } }
-            }
-        } catch (e: CancellationException) {
-            // Preserve structured concurrency: never swallow cancellation of the caller's scope.
-            throw e
-        } catch (e: Exception) {
-            (e.localizedMessage ?: genericErrorMsg).also {
-                logController.d(logTag) { "Batch reissue threw: $it" }
-            }
+    override suspend fun refreshPidAndRematch(): PresentationRequestInteractorPartialState {
+        val failure = reissuePidsFlow(walletCoreDocumentsController, reissuanceTracker, logController).awaitReissue(
+            label = "PID refresh",
+            logController = logController,
+            genericErrorMessage = genericErrorMsg,
+            timeout = PID_REFRESH_TIMEOUT,
+        )
+        // Matched again whatever the outcome: one refreshed format may be enough for the request.
+        val rematched = walletCorePresentationController.rematchRequest()
+            ?.toPartialState(allowPidRefresh = false)
+            ?: return PresentationRequestInteractorPartialState.Failure(
+                error = PresentationError.Unclassified(
+                    traceId = null,
+                    cause = null,
+                    displayMessage = genericErrorMsg,
+                )
+            )
+        val stillMissing = rematched is PresentationRequestInteractorPartialState.NoData &&
+            rematched.missingPid
+        return if (failure != null && !failure.refreshRejected && stillMissing) {
+            PresentationRequestInteractorPartialState.PidRefreshFailed(failure.message)
+        } else {
+            rematched
         }
     }
 }

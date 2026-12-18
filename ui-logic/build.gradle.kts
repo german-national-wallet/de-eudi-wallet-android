@@ -45,6 +45,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.process)
 
     testImplementation(project(LibraryModule.TestLogic.path))
+    testImplementation(libs.androidx.compose.ui.test)
 }
 
 excludeFromKoverReport(

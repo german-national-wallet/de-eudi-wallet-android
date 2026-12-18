@@ -16,4 +16,12 @@
 
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
+
+    <!--
+      The MDVM PKI serves the CRL of the backend's response signing certificate over plain http
+      only, which is fine as the CRL is signed. The app downloads nothing else from this host.
+      -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">production.mdvm-crl.example.invalid</domain>
+    </domain-config>
 </network-security-config>

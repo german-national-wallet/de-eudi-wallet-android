@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -36,6 +37,7 @@ import eu.europa.ec.uilogic.component.utils.OneTimeLaunchedEffect
 import eu.europa.ec.uilogic.component.utils.SPACING_LARGE
 import eu.europa.ec.uilogic.component.wrap.TextConfig
 import eu.europa.ec.uilogic.component.wrap.WrapText
+import eu.europa.ec.uilogic.extension.finish
 import eu.europa.ec.uilogic.navigation.ModuleRoute
 import eu.europa.ec.uilogic.navigation.StartupScreens
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +50,7 @@ fun SplashScreen(
     navController: NavController,
     viewModel: SplashViewModel,
 ) {
+    val context = LocalContext.current
     val state: State by viewModel.viewState.collectAsStateWithLifecycle()
 
     Content(
@@ -66,6 +69,8 @@ fun SplashScreen(
                         popUpTo(StartupScreens.Splash.screenRoute) { inclusive = true }
                     }
                 }
+
+                Effect.Navigation.Finish -> context.finish()
             }
         }
     )

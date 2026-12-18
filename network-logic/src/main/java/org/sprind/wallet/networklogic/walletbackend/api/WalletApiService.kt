@@ -18,8 +18,10 @@ package org.sprind.wallet.networklogic.walletbackend.api
 
 import org.sprind.wallet.networklogic.common.HttpMessageSignatureSpec
 import org.sprind.wallet.networklogic.common.HttpMessageSigningApiFactory
+import org.sprind.wallet.networklogic.common.SignedResponse
 import org.sprind.wallet.networklogic.walletbackend.model.WalletApiResult
 import org.sprind.wallet.networklogic.walletbackend.model.request.AttestationRequest
+import org.sprind.wallet.networklogic.walletbackend.model.request.WalletRegisterRequest
 import org.sprind.wallet.networklogic.walletbackend.model.attestation.WalletAttestationResponse
 import org.sprind.wallet.networklogic.walletbackend.model.response.WalletChallengeResponse
 import org.sprind.wallet.networklogic.walletbackend.model.response.WalletRegisterResponse
@@ -50,8 +52,10 @@ interface SigningWalletApi {
         )
     }
 
+    @SignedResponse("wpb-resp-sig")
     @POST("/v1/wpb/register")
     suspend fun register(
+        @Body request: WalletRegisterRequest,
         @Header(HEADER_AUTH_CHALLENGE) authChallenge: String,
         @Header(HEADER_MDVM_TOKEN) mdvmToken: String,
     ): Response<WalletRegisterResponse>
@@ -92,6 +96,7 @@ interface WalletApiClient {
 
 interface SigningWalletApiClient {
     suspend fun register(
+        request: WalletRegisterRequest,
         authChallenge: String,
         mdvmToken: String,
     ): WalletApiResult<WalletRegisterResponse>
@@ -152,10 +157,12 @@ internal class WalletApiClientImpl(
 
 internal class SigningWalletApiClientImpl(private val api: SigningWalletApi) : SigningWalletApiClient {
     override suspend fun register(
+        request: WalletRegisterRequest,
         authChallenge: String,
         mdvmToken: String,
     ): WalletApiResult<WalletRegisterResponse> =
         api.register(
+            request = request,
             authChallenge = authChallenge,
             mdvmToken = mdvmToken,
         ).toWalletApiResult()

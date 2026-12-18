@@ -121,6 +121,12 @@ data class CardReaderFlowDefinition(
                 ),
             ),
             CardReaderFlowStep(
+                route = CardReaderRoute.LAST_TRY_PIN,
+                navigationPolicy = CardReaderNavigationPolicy(
+                    backBehavior = CardReaderBackBehavior.DISABLED,
+                ),
+            ),
+            CardReaderFlowStep(
                 route = CardReaderRoute.ISSUANCE_CONSENT,
                 navigationPolicy = CardReaderNavigationPolicy(
                     backBehavior = CardReaderBackBehavior.DISABLED,
@@ -154,6 +160,28 @@ data class CardReaderFlowDefinition(
                     backBehavior = CardReaderBackBehavior.PREVIOUS_ROUTE,
                 ),
             ),
+            // A transport PIN entered wrong twice asks for the CAN, the same detour as in the
+            // issuance; listed so back walks through it instead of leaving the flow.
+            CardReaderFlowStep(
+                route = CardReaderRoute.PIN_BLOCKED_ERROR,
+                navigationPolicy = CardReaderNavigationPolicy(
+                    backBehavior = CardReaderBackBehavior.PREVIOUS_ROUTE,
+                ),
+            ),
+            CardReaderFlowStep(
+                route = CardReaderRoute.ENTER_CAN,
+                navigationPolicy = CardReaderNavigationPolicy(
+                    backBehavior = CardReaderBackBehavior.PREVIOUS_ROUTE,
+                ),
+            ),
+            CardReaderFlowStep(
+                route = CardReaderRoute.NFC_SCAN_CAN,
+                navigationPolicy = CardReaderNavigationPolicy(
+                    backBehavior = CardReaderBackBehavior.PREVIOUS_ROUTE,
+                ),
+            ),
+            // The last try warning is left out: back walks this list by position, so listing it here
+            // would make back from the new PIN instructions land on it. Its policy is the default.
             CardReaderFlowStep(
                 route = CardReaderRoute.ENTER_NEW_PIN_INSTRUCTIONS,
                 navigationPolicy = CardReaderNavigationPolicy(

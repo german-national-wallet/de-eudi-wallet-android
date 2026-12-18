@@ -19,12 +19,11 @@ package org.sprind.wallet.presentationfeature.error
 import androidx.annotation.StringRes
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.uilogic.component.dialog.GenericErrorDialogConfig
-import org.sprind.wallet.commonfeature.ui.error.formatAsRetryTime
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
 import org.sprind.wallet.networklogic.common.NetworkFailure
 import org.sprind.wallet.networklogic.common.toNetworkFailure
-import java.time.ZoneId
-import java.util.Locale
+import org.sprind.wallet.uilogic.component.dialog.TimeLeft
+import kotlin.time.Instant
 
 /**
  * How the error is presented. [DIALOG] renders as a modal sheet
@@ -142,8 +141,9 @@ enum class BlockingErrorReason {
  * - Only [PresentationError.Unclassified] uses the generic fallback strings, and it always
  *   carries a trace ID (the caller supplies one when the error has none).
  * - Relying-party-side errors offer no retry: retrying cannot change the outcome.
- * - A retry action is offered exactly when [PresentationError.RecommendedAction.permitsRetry]
- *   allows it (WD-4273).
+ * - An immediate retry action is offered exactly when
+ *   [PresentationError.RecommendedAction.permitsRetry] allows it (WD-4273). A rate limit that
+ *   says how long to wait offers a retry only once that time has passed ([primaryActionEnabledAt]).
  *
  * @property layout How to render this state.
  * @property titleRes The title.
@@ -154,6 +154,8 @@ enum class BlockingErrorReason {
  *   blocking screen does not show it (not part of the Figma design).
  * @property primaryAction The high-emphasis action.
  * @property secondaryAction The optional secondary action.
+ * @property primaryActionEnabledAt When set, the dialog's primary action stays disabled until
+ *   then (the rate-limit dialog, whose body counts down to it).
  * @property blockingReason Set exactly when [layout] is [PresentationErrorLayout.BLOCKING];
  *   the navigation argument of the blocking screen.
  */
@@ -167,6 +169,7 @@ data class PresentationErrorUiConfig(
     val primaryAction: PresentationErrorAction,
     val secondaryAction: PresentationErrorAction? = null,
     val blockingReason: BlockingErrorReason? = null,
+    val primaryActionEnabledAt: Instant? = null,
 ) {
 
     /**
@@ -217,6 +220,7 @@ data class PresentationErrorUiConfig(
             primaryButtonTextRes = primaryAction.labelRes,
             onPrimaryButtonClick = { onAction(primaryAction) },
             primaryButtonOpensExternalLink = primaryAction.opensExternalLink,
+            primaryButtonEnabledAt = primaryActionEnabledAt,
             secondaryButtonTextRes = secondaryAction?.labelRes,
             onSecondaryButtonClick = { secondaryAction?.let(onAction) ?: onDismiss() },
             onDismiss = if (leavesForOverview) onToOverview else onDismiss,
@@ -227,8 +231,15 @@ data class PresentationErrorUiConfig(
      * This state with any retry action replaced by a "Retry later" dismiss, for
      * call sites that cannot re-run the failed step (WD-4273). Configs without a
      * retry action are returned unchanged.
+     *
+     * A rate limit's delayed retry goes too: only its "Cancel" remains, and the body still says
+     * how long to wait before trying again.
      */
     fun withoutRetry(): PresentationErrorUiConfig {
+        if (primaryActionEnabledAt != null && primaryAction.kind == PresentationErrorAction.Kind.RETRY) {
+            val cancel = checkNotNull(secondaryAction) { "A countdown retry always has a cancel" }
+            return copy(primaryAction = cancel, secondaryAction = null, primaryActionEnabledAt = null)
+        }
         val retryLater = PresentationErrorAction(
             labelRes = R.string.global_try_again_later_button,
             kind = PresentationErrorAction.Kind.DISMISS,
@@ -268,13 +279,9 @@ data class PresentationErrorUiConfig(
          * @param traceIdFallback Invoked when [PresentationError.traceId] is null so the
          *   unclassified fallback always shows a reference (usually
          *   `telemetry::currentTraceId`).
-         * @param zone The time zone a retry time is shown in.
-         * @param locale The locale a retry time is formatted for.
          */
         fun from(
             error: PresentationError,
-            zone: ZoneId = ZoneId.systemDefault(),
-            locale: Locale = Locale.getDefault(),
             traceIdFallback: () -> String?,
         ): PresentationErrorUiConfig {
             val traceId = error.traceId ?: traceIdFallback()
@@ -409,26 +416,40 @@ data class PresentationErrorUiConfig(
                             traceId = traceId,
                         )
 
-                    // HTTP 429 (WD-5012): the same "Retry later" dialog as everywhere else
-                    // (WD-4529), which only dismisses and gives the retry time when known.
+                    // HTTP 429 (WD-5012): the same dialog as everywhere else (WD-4529,
+                    // Figma section "429"). When the response carried `Retry-After`, the body
+                    // counts down to it and only then is "Try again" enabled; "Cancel" dismisses.
+                    // Without it there is nothing to count down to, and the only action dismisses.
                     PresentationError.IntermittentSubType.RATE_LIMITED -> {
-                        val retryAt =
-                            (error.cause?.toNetworkFailure() as? NetworkFailure.RateLimited)?.retryAt
-                        dialog(
-                            titleRes = R.string.global_timeout_too_many_requests_title,
-                            bodyRes = if (retryAt != null) {
-                                R.string.global_timeout_too_many_requests_paragraph_dev
-                            } else {
-                                R.string.global_error_paragraph
-                            },
-                            bodyArgs = listOfNotNull(retryAt?.formatAsRetryTime(zone, locale)),
-                            primaryAction = PresentationErrorAction(
-                                labelRes = R.string.global_timeout_too_many_requests_prim_button,
-                                kind = PresentationErrorAction.Kind.DISMISS,
-                            ),
-                            errorCode = null,
-                            traceId = traceId,
-                        )
+                        val retryAt = (error.cause?.toNetworkFailure() as? NetworkFailure.RateLimited)?.retryAt
+                        if (retryAt != null) {
+                            dialog(
+                                titleRes = R.string.global_server_busy_title,
+                                bodyRes = R.string.global_timeout_too_many_requests_paragraph_dev,
+                                bodyArgs = listOf(TimeLeft(until = retryAt)),
+                                primaryAction = PresentationErrorAction(
+                                    labelRes = R.string.global_timeout_slow_internet_error_prim_button,
+                                    kind = PresentationErrorAction.Kind.RETRY,
+                                ),
+                                secondaryAction = PresentationErrorAction(
+                                    labelRes = R.string.global_cancel_button,
+                                    kind = PresentationErrorAction.Kind.DISMISS,
+                                ),
+                                errorCode = null,
+                                traceId = traceId,
+                            ).copy(primaryActionEnabledAt = retryAt)
+                        } else {
+                            dialog(
+                                titleRes = R.string.global_server_busy_title,
+                                bodyRes = R.string.global_error_paragraph,
+                                primaryAction = PresentationErrorAction(
+                                    labelRes = R.string.global_timeout_too_many_requests_prim_button,
+                                    kind = PresentationErrorAction.Kind.DISMISS,
+                                ),
+                                errorCode = null,
+                                traceId = traceId,
+                            )
+                        }
                     }
                 }
             }

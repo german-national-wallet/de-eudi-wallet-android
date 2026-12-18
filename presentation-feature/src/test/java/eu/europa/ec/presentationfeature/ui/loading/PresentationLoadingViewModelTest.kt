@@ -21,7 +21,9 @@ import eu.europa.ec.testlogic.extension.runFlowTest
 import eu.europa.ec.testlogic.extension.runTest
 import eu.europa.ec.testlogic.rule.CoroutineTestRule
 import eu.europa.ec.uilogic.navigation.DashboardScreens
+import eu.europa.ec.uilogic.navigation.IssuanceScreens
 import eu.europa.ec.uilogic.navigation.ModuleRoute
+import eu.europa.ec.uilogic.navigation.PresentationScreens
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,14 +40,18 @@ import org.koin.dsl.module
 import org.koin.mp.KoinPlatform
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.sprind.wallet.analyticslogic.controller.Telemetry
+import org.sprind.wallet.analyticslogic.controller.TelemetryConstants
 import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolder
 import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolderImpl
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
@@ -497,6 +503,86 @@ class PresentationLoadingViewModelTest {
             }
         }
 
+    // region WD-5480: a rejection that carries a redirect_uri
+
+    @Test
+    fun `a rejection with a redirect on the loading screen refreshes the batch, opens the URI, then goes to the Dashboard`() =
+        coroutineRule.runTest {
+            givenObserveResponseEmitsRejection(redirectUri = REJECTION_REDIRECT)
+            whenever(interactor.initiatorRoute).thenReturn("")
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.DoWork(context = mockContext))
+                coroutineRule.testScope.advanceUntilIdle()
+
+                val deepLink = assertIs<Effect.Navigation.DeepLink>(awaitItem())
+                assertEquals(REJECTION_REDIRECT.toString(), deepLink.link.toString())
+                val effect = assertIs<Effect.Navigation.SwitchScreen>(awaitItem())
+                assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
+                assertEquals(ModuleRoute.PresentationModule.route, effect.popUpRoute)
+            }
+            inOrder(interactor) {
+                verify(interactor).reissueLowBatchDocuments()
+                verify(interactor).stopPresentation()
+            }
+            verify(telemetry).endSpan(eq(TelemetryConstants.PRESENTATION), any())
+        }
+
+    @Test
+    fun `a rejection with a redirect during a dynamic issuance still goes to the Dashboard`() =
+        // The issuance waiting for this presentation has nothing to resume with.
+        coroutineRule.runTest {
+            givenObserveResponseEmitsRejection(redirectUri = REJECTION_REDIRECT)
+            whenever(interactor.initiatorRoute).thenReturn(IssuanceScreens.DocumentOffer.screenRoute)
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.DoWork(context = mockContext))
+                coroutineRule.testScope.advanceUntilIdle()
+
+                assertIs<Effect.Navigation.DeepLink>(awaitItem())
+                val effect = assertIs<Effect.Navigation.SwitchScreen>(awaitItem())
+                assertEquals(DashboardScreens.Dashboard.screenRoute, effect.screenRoute)
+            }
+        }
+
+    @Test
+    fun `a rejection without a redirect on the loading screen goes back to the request without a refresh`() =
+        // The request screen then shows the rejection dialog.
+        coroutineRule.runTest {
+            givenObserveResponseEmitsRejection(redirectUri = null)
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.DoWork(context = mockContext))
+                coroutineRule.testScope.advanceUntilIdle()
+
+                val effect = assertIs<Effect.Navigation.PopBackStackUpTo>(awaitItem())
+                assertEquals(PresentationScreens.PresentationRequest.screenRoute, effect.screenRoute)
+            }
+            verify(interactor).stopPresentation()
+            verify(interactor, never()).reissueLowBatchDocuments()
+        }
+
+    private fun givenObserveResponseEmitsRejection(redirectUri: URI?) {
+        whenever(interactor.observeResponse()).thenReturn(
+            flowOf(
+                PresentationLoadingObserveResponsePartialState.Failure(
+                    PresentationError.RelyingPartySide(
+                        traceId = "rejected-trace-id",
+                        cause = null,
+                        displayMessage = "rejected",
+                        subType = PresentationError.RelyingPartySideSubType.RELYING_PARTY_REJECTED,
+                        redirectUri = redirectUri,
+                    )
+                )
+            )
+        )
+        whenever(interactor.reissueLowBatchDocuments()).thenReturn(
+            flowOf(PresentationLoadingReissuePartialState.NotNeeded)
+        )
+    }
+
+    // endregion
+
     /**
      * Runs [block] with the app's presentation scope open, as the dashboard opens it before a
      * presentation, so a test can tell whether the view model closed it.
@@ -529,3 +615,5 @@ class PresentationLoadingViewModelTest {
 
     //endregion
 }
+
+private val REJECTION_REDIRECT = URI.create("https://verifier.example.com/expired")

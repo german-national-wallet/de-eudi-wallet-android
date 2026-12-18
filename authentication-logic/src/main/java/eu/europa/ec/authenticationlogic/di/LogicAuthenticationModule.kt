@@ -193,8 +193,9 @@ fun provideWalletRegistrationStorageController(
 @Single
 fun provideWalletRegistrationController(
     apiClient: WalletApiClient,
-    logController: LogController
-): WalletRegistrationController = WalletRegistrationControllerImpl(apiClient, logController)
+    logController: LogController,
+    telemetry: Telemetry,
+): WalletRegistrationController = WalletRegistrationControllerImpl(apiClient, logController, telemetry)
 
 @Single
 fun provideWalletAttestationController(
@@ -287,13 +288,14 @@ fun provideMdvmController(
     BuildConfig.RASP_KEY_ID,
 )
 
-// Singleton to hold rwsca public key in-memory during app run
+// Singleton to hold rwsca_wi_enc_pubk in memory during app run
 @Single
 fun providerRwscaController(
     rwscaApiClient: RwscaApiClient,
     mdvmKeyManager: MdvmKeyManager,
     walletRevocationConfirmer: WalletRevocationConfirmer,
     logController: LogController,
+    telemetry: Telemetry,
 ): RwscaController = RevocationConfirmingRwscaController(
     revocationConfirmer = walletRevocationConfirmer,
     logController = logController,
@@ -302,6 +304,8 @@ fun providerRwscaController(
         RwscaControllerImpl(
             rwscaApiClient = rwscaApiClient,
             mdvmKeyManager = mdvmKeyManager,
+            telemetry = telemetry,
+            logController = logController,
         )
     ),
 )

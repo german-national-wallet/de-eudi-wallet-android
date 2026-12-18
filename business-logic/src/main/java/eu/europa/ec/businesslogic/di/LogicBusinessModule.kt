@@ -39,6 +39,8 @@ import org.koin.core.annotation.Single
 import org.sprind.wallet.businesslogic.config.DebugConfigOverrides
 import org.sprind.wallet.businesslogic.config.DebugConfigOverridesController
 import org.sprind.wallet.businesslogic.config.DebugConfigOverridesControllerImpl
+import org.sprind.wallet.businesslogic.config.FakeRateLimitController
+import org.sprind.wallet.businesslogic.config.FakeRateLimitControllerImpl
 import org.sprind.wallet.businesslogic.config.SimulatedEidCardKeyGenerator
 import org.sprind.wallet.businesslogic.config.UserRuntimeConfig
 import org.sprind.wallet.businesslogic.config.UserRuntimeConfigImpl
@@ -51,6 +53,7 @@ import org.sprind.wallet.businesslogic.controller.crypto.KeyStoreInstanceProvide
 import org.sprind.wallet.businesslogic.controller.log.RecentLogsBuffer
 import org.sprind.wallet.businesslogic.controller.session.SessionManager
 import org.sprind.wallet.businesslogic.controller.session.SessionManagerImpl
+import org.sprind.wallet.businesslogic.controller.storage.PlainPrefsController
 import org.sprind.wallet.businesslogic.controller.storage.StorageController
 import org.sprind.wallet.businesslogic.controller.storage.StorageControllerImpl
 import org.sprind.wallet.businesslogic.util.RandomUUIDGenerator
@@ -72,6 +75,10 @@ fun provideDebugConfigOverridesController(
     prefsController: EncryptedPrefsController,
     logController: LogController,
 ): DebugConfigOverridesController = DebugConfigOverridesControllerImpl(prefsController, logController)
+
+@Single
+fun provideFakeRateLimitController(plainPrefsController: PlainPrefsController): FakeRateLimitController =
+    FakeRateLimitControllerImpl(plainPrefsController)
 
 @Single
 fun provideRecentLogsBuffer(clock: Clock): RecentLogsBuffer = RecentLogsBuffer(clock)

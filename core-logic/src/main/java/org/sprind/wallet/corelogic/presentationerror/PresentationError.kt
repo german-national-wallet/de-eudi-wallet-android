@@ -16,6 +16,8 @@
 
 package org.sprind.wallet.corelogic.presentationerror
 
+import java.net.URI
+
 /**
  * A presentation failure classified into one of the four buckets defined by WD-4267:
  * relying-party-side, wallet-side, intermittent, or unclassified.
@@ -58,6 +60,7 @@ sealed interface PresentationError {
         override val cause: Throwable?,
         override val displayMessage: String,
         val subType: RelyingPartySideSubType,
+        val redirectUri: URI? = null,
     ) : PresentationError {
         override val bucket: ErrorBucket = ErrorBucket.RELYING_PARTY_SIDE
         override val errorCode: String get() = subType.errorCode

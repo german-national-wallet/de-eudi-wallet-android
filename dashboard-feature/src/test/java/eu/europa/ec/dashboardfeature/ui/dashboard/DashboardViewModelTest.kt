@@ -316,8 +316,8 @@ class DashboardViewModelTest {
     fun `when IssuePreferredPidDocument resolves successfully, then errorDialog is not set`() =
         coroutineRule.runTest {
             val resolved = setOf<CredentialConfigurationIdentifier>(
-                CredentialConfigurationIdentifier("pid-mso-mdoc_3"),
-                CredentialConfigurationIdentifier("pid-sd-jwt_3"),
+                CredentialConfigurationIdentifier("pid-mso-mdoc_4"),
+                CredentialConfigurationIdentifier("pid-sd-jwt_4"),
             )
             whenever(dashboardInteractor.resolvePreferredPidConfigurations())
                 .thenReturn(

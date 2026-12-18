@@ -53,6 +53,7 @@ class RwscaErrorType internal constructor(
         val HSM_UNAVAILABLE = RwscaErrorType(HSM_UNAVAILABLE_ERROR_CODE)
         val INTERNAL_SERVER_ERROR = RwscaErrorType("INTERNAL_SERVER_ERROR")
         val MALFORMED_DATA_HASH = RwscaErrorType("MALFORMED_DATA_HASH")
+        val MALFORMED_ENC_PUB_KEY = RwscaErrorType("MALFORMED_ENC_PUB_KEY")
         val MALFORMED_PIN_PUB_KEY = RwscaErrorType("MALFORMED_PIN_PUB_KEY")
         val MDVM_TOKEN_VERIFICATION_FAILURE = RwscaErrorType("MDVM_TOKEN_VERIFICATION_FAILURE")
         val PIN_ALREADY_INITIALIZED = RwscaErrorType("PIN_ALREADY_INITIALIZED")
@@ -61,11 +62,13 @@ class RwscaErrorType internal constructor(
         val PIN_SESSION_TOKEN_VERIFICATION_FAILURE = RwscaErrorType("PIN_SESSION_TOKEN_VERIFICATION_FAILURE")
         val PIN_VERIFICATION_FAILED = RwscaErrorType("PIN_VERIFICATION_FAILED")
         val SIGNATURE_VERIFICATION_FAILURE = RwscaErrorType("SIGNATURE_VERIFICATION_FAILURE")
+        val UNKNOWN_ENCRYPTION_KID = RwscaErrorType("UNKNOWN_ENCRYPTION_KID")
         val WRAPPED_PRVK_VERIFICATION_FAILURE = RwscaErrorType("WRAPPED_PRVK_VERIFICATION_FAILURE")
 
         // Client-side errors
         val ACCOUNT_NOT_FOUND_LOCALLY = RwscaErrorType("ACCOUNT_NOT_FOUND_LOCALLY", errorSource = NetEntity.CLIENT)
         val PIN_KEY_DERIVATION_FAILED = RwscaErrorType("PIN_KEY_DERIVATION_FAILED", errorSource = NetEntity.CLIENT)
+        val PIN_SESSION_TOKEN_DECRYPTION_FAILED = RwscaErrorType("PIN_SESSION_TOKEN_DECRYPTION_FAILED", errorSource = NetEntity.CLIENT)
         val NO_INTERNET = RwscaErrorType(NO_INTERNET_ERROR_CODE, errorSource = NetEntity.CLIENT)
         val RATE_LIMITED = RwscaErrorType(RATE_LIMITED_ERROR_CODE, errorSource = NetEntity.CLIENT)
         val UNKNOWN = RwscaErrorType(UNKNOWN_ERROR_CODE, errorSource = NetEntity.CLIENT)
@@ -114,10 +117,12 @@ enum class RwscaEndpoint(vararg val errorCodes: RwscaErrorType) {
         RwscaErrorType.CHALLENGE_VERIFICATION_FAILURE,
         RwscaErrorType.DB_UNAVAILABLE,
         RwscaErrorType.INTERNAL_SERVER_ERROR,
+        RwscaErrorType.MALFORMED_ENC_PUB_KEY,
         RwscaErrorType.MALFORMED_PIN_PUB_KEY,
         RwscaErrorType.MDVM_TOKEN_VERIFICATION_FAILURE,
         RwscaErrorType.PIN_ALREADY_INITIALIZED,
         RwscaErrorType.SIGNATURE_VERIFICATION_FAILURE,
+        RwscaErrorType.UNKNOWN_ENCRYPTION_KID,
     ),
     REGISTER(
         RwscaErrorType.BAD_REQUEST,
@@ -140,6 +145,7 @@ enum class RwscaEndpoint(vararg val errorCodes: RwscaErrorType) {
         RwscaErrorType.MDVM_TOKEN_VERIFICATION_FAILURE,
         RwscaErrorType.PIN_SESSION_TOKEN_VERIFICATION_FAILURE,
         RwscaErrorType.SIGNATURE_VERIFICATION_FAILURE,
+        RwscaErrorType.UNKNOWN_ENCRYPTION_KID,
         RwscaErrorType.WRAPPED_PRVK_VERIFICATION_FAILURE,
     ),
     START_PIN_SESSION(
@@ -150,10 +156,12 @@ enum class RwscaEndpoint(vararg val errorCodes: RwscaErrorType) {
         RwscaErrorType.CHALLENGE_VERIFICATION_FAILURE,
         RwscaErrorType.DB_UNAVAILABLE,
         RwscaErrorType.INTERNAL_SERVER_ERROR,
+        RwscaErrorType.MALFORMED_ENC_PUB_KEY,
         RwscaErrorType.MDVM_TOKEN_VERIFICATION_FAILURE,
         RwscaErrorType.PIN_NOT_INITIALIZED,
         RwscaErrorType.PIN_RETRY_BLOCKED,
         RwscaErrorType.PIN_VERIFICATION_FAILED,
         RwscaErrorType.SIGNATURE_VERIFICATION_FAILURE,
+        RwscaErrorType.UNKNOWN_ENCRYPTION_KID,
     ),
 }

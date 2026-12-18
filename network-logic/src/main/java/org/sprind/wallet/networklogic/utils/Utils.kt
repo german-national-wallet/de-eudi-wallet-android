@@ -2,6 +2,7 @@ package org.sprind.wallet.networklogic.utils
 
 import org.sprind.wallet.networklogic.common.HttpRateLimitedException
 import org.sprind.wallet.networklogic.common.RequestSigningException
+import org.sprind.wallet.networklogic.common.ResponseSignatureException
 import java.io.IOException
 import java.net.URI
 
@@ -33,12 +34,13 @@ const val RATE_LIMITED_ERROR_CODE = "RATE_LIMITED"
 private const val MAX_CAUSE_DEPTH = 16
 
 /**
- * A [RequestSigningException] or [HttpRateLimitedException] is an [IOException] only so that OkHttp
- * delivers it, and arrives wrapped (e.g. in a `TracedIOException`), so the cause chain is checked
- * before the offline case.
+ * A [RequestSigningException], [ResponseSignatureException] or [HttpRateLimitedException] is an
+ * [IOException] only so that OkHttp delivers it, and arrives wrapped (e.g. in a `TracedIOException`),
+ * so the cause chain is checked before the offline case.
  */
 fun Throwable.getErrorCode(): String = when {
     hasCause<RequestSigningException>() -> UNKNOWN_ERROR_CODE
+    hasCause<ResponseSignatureException>() -> UNKNOWN_ERROR_CODE
     hasCause<HttpRateLimitedException>() -> RATE_LIMITED_ERROR_CODE
     this is IOException -> NO_INTERNET_ERROR_CODE
     else -> UNKNOWN_ERROR_CODE

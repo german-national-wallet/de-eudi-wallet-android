@@ -45,7 +45,6 @@ import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.preview.PreviewTheme
 import eu.europa.ec.uilogic.component.preview.ThemeModeWithGermanAndEnglishPreviews
 import eu.europa.ec.uilogic.component.utils.SIZE_LARGE
-import eu.europa.ec.uilogic.component.utils.SPACING_EXTRA_MEDIUM
 import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
 import eu.europa.ec.uilogic.component.utils.WEIGHT_1
 import eu.europa.ec.uilogic.component.wrap.WrapIcon
@@ -53,15 +52,12 @@ import org.sprind.wallet.uilogic.component.ContentIllustrationPlacement
 import org.sprind.wallet.uilogic.component.ContentTemplateBody
 import org.sprind.wallet.uilogic.component.ContentTemplateConfig
 import org.sprind.wallet.uilogic.component.ContentTemplateDefaults
-import org.sprind.wallet.uilogic.component.NavigationTopAction
 import org.sprind.wallet.uilogic.component.PidCredentialCard
 import org.sprind.wallet.uilogic.component.ProvideContentTemplateStyle
-import org.sprind.wallet.uilogic.component.TopActionRow
 
 @Composable
 fun IssuanceConsentView(
     issuerName: String,
-    onShowCredentialDataClick: () -> Unit,
     onIssuerClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -79,16 +75,12 @@ fun IssuanceConsentView(
             title = { Text(text = stringResource(R.string.pid_issuance_digital_id_consent_title)) },
             illustration = { PidCredentialCard(modifier = Modifier.fillMaxWidth()) },
             extraContent = {
-                Column(verticalArrangement = Arrangement.spacedBy(SPACING_EXTRA_MEDIUM.dp)) {
-                    TopActionRow(
-                        action = NavigationTopAction(
-                            text = stringResource(R.string.pid_issuance_digital_id_consent_tert_button),
-                            icon = AppIcons.Visibility,
-                            onClick = onShowCredentialDataClick,
-                        ),
-                    )
-                    IssuerSection(name = issuerName, onClick = onIssuerClick)
-                }
+                IssuerSection(
+                    name = issuerName,
+                    onClick = onIssuerClick,
+                    // +16dp on the template's 16dp verticalSpacing = the design's 32dp.
+                    modifier = Modifier.padding(top = SPACING_MEDIUM.dp),
+                )
             },
         )
     }
@@ -98,8 +90,9 @@ fun IssuanceConsentView(
 private fun IssuerSection(
     name: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column {
+    Column(modifier = modifier) {
         Text(
             text = stringResource(R.string.pid_issuance_digital_id_consent_label),
             style = MaterialTheme.typography.labelLarge,
@@ -174,7 +167,6 @@ private fun IssuanceConsentViewPreview() {
                 .fillMaxSize()
                 .padding(SPACING_MEDIUM.dp),
             issuerName = "Bundesministerium des Innern",
-            onShowCredentialDataClick = {},
             onIssuerClick = {},
         )
     }

@@ -452,12 +452,6 @@ object AppIcons {
         imageVector = null
     )
 
-    val PhoneSecurity = IconData(
-        resourceId = R.drawable.ic_phone_security,
-        contentDescriptionId = R.string.content_description_phone_security,
-        imageVector = null
-    )
-
     val Blocked = IconData(
         resourceId = R.drawable.ic_blocked,
         contentDescriptionId = R.string.content_description_blocked,
@@ -505,6 +499,13 @@ object AppIcons {
     val LetterTransportPin = IconData(
         resourceId = R.drawable.transport_pin_letter,
         contentDescriptionId = R.string.content_description_transport_pin_letter,
+        imageVector = null
+    )
+
+    /** The PIN letter with the one-time PIN circled, on the PIN change's last try warning. */
+    val OneTimePinLastTry = IconData(
+        resourceId = R.drawable.one_time_pin_last_try,
+        contentDescriptionId = R.string.content_description_one_time_pin_last_try,
         imageVector = null
     )
 
@@ -622,6 +623,13 @@ object AppIcons {
         imageVector = null,
     )
 
+    /** The AusweisApp logo on the splash gradient, above the screen that sends a blocked PIN there. */
+    val AusweisAppHero = IconData(
+        resourceId = R.drawable.ausweisapp_hero,
+        contentDescriptionId = R.string.content_description_ausweisapp_logo,
+        imageVector = null,
+    )
+
     /** Pin letter stacked illustration */
     val PinLetterStack = IconData(
         resourceId = R.drawable.pin_letters_stacked,
@@ -633,6 +641,20 @@ object AppIcons {
     val PhoneSecurityShield = IconData(
         resourceId = R.drawable.phone_security_shield,
         contentDescriptionId = R.string.content_description_phone_security_shield,
+        imageVector = null,
+    )
+
+    /** The Android robot with an update badge, shown when the MDVM requires a phone update. */
+    val PhoneUpdateRequired = IconData(
+        resourceId = R.drawable.phone_update_required,
+        contentDescriptionId = R.string.content_description_phone_update_required,
+        imageVector = null,
+    )
+
+    /** The d-you app icon with an update badge, shown when the MDVM rejects the app version. */
+    val AppUpdateRequired = IconData(
+        resourceId = R.drawable.app_update_required,
+        contentDescriptionId = R.string.content_description_app_update_required,
         imageVector = null,
     )
 
@@ -680,13 +702,13 @@ object AppIcons {
 
     val AnimationPause = IconData(
         resourceId = R.drawable.ic_animation_pause,
-        contentDescriptionId = R.string.a11y_animation_pause,
+        contentDescriptionId = R.string.app_onboarding_onboarding_1_a11y_animation_pause,
         imageVector = null,
     )
 
     val AnimationPlay = IconData(
         resourceId = R.drawable.ic_animation_play,
-        contentDescriptionId = R.string.a11y_animation_play,
+        contentDescriptionId = R.string.app_onboarding_onboarding_1_a11y_animation_play,
         imageVector = null,
     )
 

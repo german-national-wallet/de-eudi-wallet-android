@@ -25,10 +25,12 @@ import org.sprind.wallet.businesslogic.config.SettingsLinks.Companion.BLANK_PAGE
  * @property faqSetup the FAQ section on setting up the wallet and the digital ID.
  * @property faqDeviceChangeAndLoss the FAQ section on changing or losing the device.
  * @property faqDataProtectionAndSecurity the FAQ section on data protection and security.
+ * @property faqErrorMessages the FAQ section on error messages and troubleshooting.
  */
 data class HelpLinks(
     val firstSteps: LocalizedUrl = LocalizedUrl(en = BLANK_PAGE, de = BLANK_PAGE),
     val faqSetup: LocalizedUrl = LocalizedUrl(en = BLANK_PAGE, de = BLANK_PAGE),
     val faqDeviceChangeAndLoss: LocalizedUrl = LocalizedUrl(en = BLANK_PAGE, de = BLANK_PAGE),
     val faqDataProtectionAndSecurity: LocalizedUrl = LocalizedUrl(en = BLANK_PAGE, de = BLANK_PAGE),
+    val faqErrorMessages: LocalizedUrl = LocalizedUrl(en = BLANK_PAGE, de = BLANK_PAGE),
 )

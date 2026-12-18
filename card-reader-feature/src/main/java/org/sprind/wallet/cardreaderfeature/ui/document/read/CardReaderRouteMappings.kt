@@ -40,7 +40,8 @@ internal fun ReadCardScreenStep.toRoute(): CardReaderRoute = when (this) {
     ReadCardScreenStep.PinBlockedError -> CardReaderRoute.PIN_BLOCKED_ERROR
     ReadCardScreenStep.EnterCan -> CardReaderRoute.ENTER_CAN
     ReadCardScreenStep.EnterCanSuccess -> CardReaderRoute.ENTER_CAN_SUCCESS
-    ReadCardScreenStep.EnterPuk -> CardReaderRoute.ENTER_PUK
+    ReadCardScreenStep.LastTryPin -> CardReaderRoute.LAST_TRY_PIN
+    ReadCardScreenStep.EidBlocked -> CardReaderRoute.EID_BLOCKED
     ReadCardScreenStep.EnterTransportPin -> CardReaderRoute.ENTER_TRANSPORT_PIN
     ReadCardScreenStep.IssuanceConsent -> CardReaderRoute.ISSUANCE_CONSENT
     ReadCardScreenStep.Completed -> CardReaderRoute.COMPLETED
@@ -71,7 +72,8 @@ internal fun CardReaderRoute.toStep(): ReadCardScreenStep = when (this) {
     CardReaderRoute.PIN_BLOCKED_ERROR -> ReadCardScreenStep.PinBlockedError
     CardReaderRoute.ENTER_CAN -> ReadCardScreenStep.EnterCan
     CardReaderRoute.ENTER_CAN_SUCCESS -> ReadCardScreenStep.EnterCanSuccess
-    CardReaderRoute.ENTER_PUK -> ReadCardScreenStep.EnterPuk
+    CardReaderRoute.LAST_TRY_PIN -> ReadCardScreenStep.LastTryPin
+    CardReaderRoute.EID_BLOCKED -> ReadCardScreenStep.EidBlocked
     CardReaderRoute.ENTER_TRANSPORT_PIN -> ReadCardScreenStep.EnterTransportPin
     CardReaderRoute.ISSUANCE_CONSENT -> ReadCardScreenStep.IssuanceConsent
     CardReaderRoute.COMPLETED -> ReadCardScreenStep.Completed

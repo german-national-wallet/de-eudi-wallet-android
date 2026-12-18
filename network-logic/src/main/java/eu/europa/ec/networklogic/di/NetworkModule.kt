@@ -17,14 +17,25 @@
 package eu.europa.ec.networklogic.di
 
 import android.content.Context
+import androidx.annotation.RawRes
 import android.net.ConnectivityManager
+import org.sprind.wallet.businesslogic.config.FakeRateLimitController
+import org.sprind.wallet.businesslogic.config.debugConfigAvailable
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.analyticslogic.interceptor.HttpTelemetryInterceptor
 import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.businesslogic.controller.log.LogController
+import org.sprind.wallet.businesslogic.config.responseSigningPolicyOids
+import org.sprind.wallet.businesslogic.config.responseSigningTrustAnchors
 import org.sprind.wallet.networklogic.common.HeaderInterceptor
+import org.sprind.wallet.networklogic.common.FakeRateLimitInterceptor
 import org.sprind.wallet.networklogic.common.HttpFailureInterceptor
 import org.sprind.wallet.networklogic.common.HttpMessageSigningApiFactory
+import org.sprind.wallet.networklogic.common.ResponseSignatureInterceptor
+import org.sprind.wallet.networklogic.common.ResponseSignatureVerifier
+import org.sprind.wallet.networklogic.common.SignatureCertChainVerifier
+import org.sprind.wallet.networklogic.common.forCrlDownloads
+import org.sprind.wallet.networklogic.common.responseSigningCrls
 import org.sprind.wallet.networklogic.common.retryConnectionFailures
 import org.sprind.wallet.networklogic.connectivity.AndroidConnectivityChecker
 import org.sprind.wallet.networklogic.connectivity.ConnectivityChecker
@@ -63,6 +74,9 @@ import org.sprind.wallet.networklogic.trace.TraceContextInterceptor
 import org.sprind.wallet.networklogic.utils.toCertificatePinner
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import java.net.URI
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import kotlin.time.Clock
 
@@ -113,6 +127,40 @@ internal fun provideTraceContextInterceptor(telemetry: Telemetry): TraceContextI
 internal fun provideHttpFailureInterceptor(clock: Clock): HttpFailureInterceptor =
     HttpFailureInterceptor(clock = clock)
 
+@Single
+internal fun provideResponseSignatureInterceptor(
+    context: Context,
+    configLogic: ConfigLogic,
+    clock: Clock,
+    baseClient: OkHttpClient,
+): ResponseSignatureInterceptor = ResponseSignatureInterceptor(
+    chainVerifier = SignatureCertChainVerifier(
+        loadTrustAnchors = { responseSigningTrustAnchors.map(context::readCertificate) },
+        policyOids = responseSigningPolicyOids,
+        clock = clock,
+        crlFor = responseSigningCrls(
+            client = baseClient.forCrlDownloads(),
+            allowedUrl = URI(configLogic.environmentConfig.responseSigningCrlUrl),
+            clock = clock,
+        ),
+    ),
+    signatureVerifier = ResponseSignatureVerifier(clock = clock),
+)
+
+private fun Context.readCertificate(@RawRes resId: Int): X509Certificate =
+    resources.openRawResource(resId).use {
+        CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+    }
+
+@Single
+internal fun provideFakeRateLimitInterceptor(
+    controller: FakeRateLimitController,
+    configLogic: ConfigLogic,
+): FakeRateLimitInterceptor = FakeRateLimitInterceptor(
+    controller = controller,
+    environmentConfig = { configLogic.environmentConfig },
+)
+
 private val secureSpec: ConnectionSpec
     get() = ConnectionSpec.Builder(ConnectionSpec.RESTRICTED_TLS)
         .tlsVersions(TlsVersion.TLS_1_3, TlsVersion.TLS_1_2)
@@ -141,10 +189,12 @@ internal fun provideBaseOkHttpClient(
     networkLogInterceptor: NetworkLogInterceptor,
     traceContextInterceptor: TraceContextInterceptor,
     httpFailureInterceptor: HttpFailureInterceptor,
+    fakeRateLimitInterceptor: FakeRateLimitInterceptor,
 ): OkHttpClient = OkHttpClient.Builder()
     .connectionSpecs(listOf(secureSpec))
     .readTimeout(configLogic.environmentConfig.readTimeoutSeconds, TimeUnit.SECONDS)
     .connectTimeout(configLogic.environmentConfig.connectTimeoutSeconds, TimeUnit.SECONDS)
+    .writeTimeout(configLogic.environmentConfig.writeTimeoutSeconds, TimeUnit.SECONDS)
     // Added first so it stays outermost and observes failures thrown by the interceptors below,
     // including connection failures that never reach a network interceptor.
     .addInterceptor(traceContextInterceptor)
@@ -152,6 +202,8 @@ internal fun provideBaseOkHttpClient(
     // interceptor so the 408/429 response itself is still logged.
     .addInterceptor(httpFailureInterceptor)
     .addInterceptor(networkLogInterceptor)
+    // Debug menu only (WD-5474): innermost, so a fake 429 is logged and handled like a real one.
+    .apply { if (debugConfigAvailable) addInterceptor(fakeRateLimitInterceptor) }
     .addNetworkInterceptor(httpTelemetryInterceptor)
     .certificatePinner(configLogic.environmentConfig.certificatePinnerSpecs.toCertificatePinner())
     .build()
@@ -182,16 +234,22 @@ internal fun provideDoNotFollowRedirectsOkHttpClient(baseClient: OkHttpClient): 
 annotation class WalletBackend
 
 /**
- * An [OkHttpClient] suitable for talking to Wallet Backend (adds required X-Auth-Token header).
+ * An [OkHttpClient] suitable for talking to Wallet Backend (adds required X-Auth-Token header, and
+ * verifies the signed responses of the endpoints marked with `SignedResponse`).
  */
 @Single
 @WalletBackend
 internal fun provideWalletBackendOkHttpClient(
     baseClient: OkHttpClient,
     configLogic: ConfigLogic,
+    responseSignatureInterceptor: ResponseSignatureInterceptor,
 ): OkHttpClient = baseClient
     .newBuilder() // share cache, connection pool, global interceptors etc. with baseClient
     .addInterceptor(HeaderInterceptor("X-Auth-Token", configLogic.environmentConfig.WALLET_AUTH_TOKEN))
+    // After the base client's interceptors, so it sees responses before HttpFailureInterceptor
+    // turns a 408/429 into an exception; the request-signing interceptors added by
+    // HttpMessageSigningApiFactory run inside it.
+    .addInterceptor(responseSignatureInterceptor)
     .build()
 
 /**

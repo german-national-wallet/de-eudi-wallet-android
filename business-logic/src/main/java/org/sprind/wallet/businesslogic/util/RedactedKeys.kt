@@ -104,6 +104,7 @@ object RedactedKeys {
         "code_verifier",
         "wi_rasp_response",
         "wpb_wia",
+        "wpb_wi_revocation_code",
         "proof",
         "proofs",
     ).map { it.lowercase() }.toSet()
@@ -135,6 +136,7 @@ object RedactedKeys {
         "wpb_auth_challenge",
         "wpb_wi_id",
         "wpb-wi-id",
+        "wi_wpb_enc_pubk",
     )
 
     private val RWSCA_KEYS = listOf(
@@ -143,6 +145,8 @@ object RedactedKeys {
         "rwsca-account-id",
         "rwsca_pin_enc_pubk",
         "rwsca_pin_retry_counter",
+        "rwsca_wi_enc_pubk",
+        "wi_rwsca_enc_pubk",
     )
 
     private val PNS_KEYS = listOf(

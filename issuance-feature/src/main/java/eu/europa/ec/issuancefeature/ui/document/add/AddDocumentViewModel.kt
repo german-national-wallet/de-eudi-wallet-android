@@ -161,6 +161,7 @@ class AddDocumentViewModel(
             }
 
             is Event.OnDynamicPresentation -> {
+                // Not openNewPresentationScope(): the interrupted issuance still needs this scope.
                 getOrCreatePresentationScope()
                 telemetry.startSpan(TelemetryConstants.PRESENTATION)
                 setEffect {

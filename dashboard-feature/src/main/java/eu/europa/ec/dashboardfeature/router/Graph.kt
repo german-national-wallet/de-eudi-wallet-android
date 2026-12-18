@@ -40,6 +40,8 @@ import eu.europa.ec.uilogic.navigation.ModuleRoute
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 import org.sprind.wallet.dashboardfeature.ui.settings.debugconfig.DebugConfigScreen
+import org.sprind.wallet.dashboardfeature.ui.settings.mdvmerrors.MdvmErrorsScreen
+import org.sprind.wallet.dashboardfeature.ui.settings.ratelimits.RateLimitsScreen
 
 fun NavGraphBuilder.featureDashboardGraph(navController: NavController) {
     navigation(
@@ -102,6 +104,24 @@ fun NavGraphBuilder.featureDashboardGraph(navController: NavController) {
             route = DashboardScreens.DebugConfig.screenRoute
         ) {
             DebugConfigScreen(
+                navController = navController,
+                viewModel = koinViewModel(),
+            )
+        }
+
+        composable(
+            route = DashboardScreens.RateLimits.screenRoute
+        ) {
+            RateLimitsScreen(
+                navController = navController,
+                viewModel = koinViewModel(),
+            )
+        }
+
+        composable(
+            route = DashboardScreens.MdvmErrors.screenRoute
+        ) {
+            MdvmErrorsScreen(
                 navController = navController,
                 viewModel = koinViewModel(),
             )

@@ -93,6 +93,14 @@ enum class SettingsMenuEntry(
         labelRes = R.string.settings_debug_config_title,
         leadingIcon = AppIcons.Sign,
     ),
+    RATE_LIMITS(
+        labelRes = R.string.settings_rate_limits_title,
+        leadingIcon = AppIcons.Visibility,
+    ),
+    MDVM_ERRORS(
+        labelRes = R.string.settings_mdvm_errors_title,
+        leadingIcon = AppIcons.Warning,
+    ),
 }
 
 /**
@@ -141,7 +149,11 @@ fun settingsMenuGroups(isLogExportAvailable: Boolean): List<SettingsMenuGroup> =
                 titleRes = R.string.dashboard_drawer_title,
                 entries = buildList {
                     if (isLogExportAvailable) add(SettingsMenuEntry.EXPORT_LOGS)
-                    if (debugConfigAvailable) add(SettingsMenuEntry.DEBUG_CONFIG)
+                    if (debugConfigAvailable) {
+                        add(SettingsMenuEntry.DEBUG_CONFIG)
+                        add(SettingsMenuEntry.RATE_LIMITS)
+                        add(SettingsMenuEntry.MDVM_ERRORS)
+                    }
                 },
             )
         )

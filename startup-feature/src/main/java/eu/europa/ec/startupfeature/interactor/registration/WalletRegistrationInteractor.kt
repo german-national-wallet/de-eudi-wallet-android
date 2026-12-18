@@ -33,12 +33,15 @@ sealed class WalletInitialRegistrationPartialState {
      * [ErrorCode.UNKNOWN].
      * @property networkFailure Set when a request timed out or was rate limited; it has its own
      * dialog, which takes precedence over the one for [errorCode].
+     * @property mdvmErrorType Set when the MDVM registration failed, not the wallet backend, so
+     *   that [MdvmErrorType.category] is never read on a wallet backend code.
      */
     data class Failure(
         val errorCode: ErrorCode,
         val traceId: String?,
         val backendErrorCode: String = errorCode.name,
         val networkFailure: NetworkFailure? = null,
+        val mdvmErrorType: MdvmErrorType? = null,
     ) : WalletInitialRegistrationPartialState()
 
     enum class ErrorCode {
@@ -98,6 +101,7 @@ class WalletRegistrationInteractorImpl(
                         traceId = mdvmResult.error.traceId,
                         backendErrorCode = mdvmResult.error.code,
                         networkFailure = mdvmResult.error.networkFailure,
+                        mdvmErrorType = mdvmResult.error.type,
                     )
                 )
                 return@flow
@@ -122,6 +126,7 @@ class WalletRegistrationInteractorImpl(
                         traceId = registrationResult.traceId,
                         backendErrorCode = registrationResult.errorCode,
                         networkFailure = registrationResult.networkFailure,
+                        mdvmErrorType = registrationResult.mdvmErrorType,
                     )
                 )
             }

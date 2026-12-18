@@ -24,6 +24,8 @@ sealed class DashboardScreens {
     data object Activities : Screen(name = "ACTIVITIES")
     data object Settings : Screen(name = "SETTINGS")
     data object DebugConfig : Screen(name = "DEBUG_CONFIG")
+    data object RateLimits : Screen(name = "RATE_LIMITS")
+    data object MdvmErrors : Screen(name = "MDVM_ERRORS")
     data object SignDocument :
         Screen(name = "SIGN_DOCUMENT")
 
@@ -44,6 +46,9 @@ sealed class PresentationScreens {
     )
 
     data object PresentationLoading : Screen(name = "PRESENTATION_LOADING")
+
+    /** Re-issues the PID with the refresh token at the user's request. */
+    data object PidRefresh : Screen(name = "PRESENTATION_PID_REFRESH")
 
     /** The URI parameters are URL encoded, and empty when absent. */
     data object PresentationRequestRejected : Screen(
@@ -96,7 +101,7 @@ sealed class IssuanceScreens {
 
     data object WalletPinSet: Screen(
         name = "ISSUANCE_WALLET_PIN_SET",
-        parameters = "?flowType={flowType}" + "&redirectUrl={redirectUrl}"
+        parameters = "?redirectUrl={redirectUrl}" + "&credentialTypes={credentialTypes}"
     )
 
     data object DocumentDetails : Screen(

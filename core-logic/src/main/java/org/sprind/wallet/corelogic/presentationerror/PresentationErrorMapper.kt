@@ -34,6 +34,7 @@ import org.sprind.wallet.networklogic.utils.hasCause
 import java.io.IOException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
+import java.net.URI
 import javax.net.ssl.SSLException
 
 /**
@@ -43,14 +44,6 @@ import javax.net.ssl.SSLException
  * constants in minified builds, so this stays a reliable classifier.
  */
 private const val ENCRYPTION_POLICY_MESSAGE_PREFIX = "HAIP profile requires an encrypted response mode"
-
-/**
- * Message of the `IllegalStateException` reported when the verifier rejects our response:
- * `EudiWalletListenerWrapper` raises it for `TransferEvent.Rejected` from `sendResponse`, and
- * `OpenId4VpManager.reject` emits it in a `TransferEvent.Error`. Matched as a literal until
- * wallet-core exposes a typed exception for it (WD-4546: fork change WD-4547, upstream PR WD-4548).
- */
-internal const val VERIFIER_REJECTION_MESSAGE = "Verifier rejected the response"
 
 /**
  * Prefix of the message carried by the `IllegalStateException` that
@@ -109,11 +102,10 @@ fun mapToPresentationError(
         return mapNiscyError(niscyError, factory)
     }
 
-    // The wallet-core wrapper wraps DispatchOutcome.VerifierResponse.Rejected in a bare
-    // IllegalStateException with a hardcoded message.
-    // TODO(WD-4546): typed exception for this — fork change WD-4547, upstream PR WD-4548.
-    if (isVerifierRejection(throwable)) {
-        return factory.relyingParty(RelyingPartySideSubType.RELYING_PARTY_REJECTED)
+    // wallet-core reports DispatchOutcome.VerifierResponse.Rejected as TransferEvent.Rejected, which
+    // the app turns into this exception.
+    if (throwable is VerifierRejectedException) {
+        return factory.relyingParty(RelyingPartySideSubType.RELYING_PARTY_REJECTED, throwable.redirectUri)
     }
 
     // EncryptionPolicy.enforce() in OpenId4VpManager throws IllegalArgumentException when the
@@ -170,8 +162,8 @@ private class ErrorFactory(
     private val displayMessage: String,
     val stage: PresentationStage?,
 ) {
-    fun relyingParty(subType: RelyingPartySideSubType) =
-        PresentationError.RelyingPartySide(traceId, cause, displayMessage, subType)
+    fun relyingParty(subType: RelyingPartySideSubType, redirectUri: URI? = null) =
+        PresentationError.RelyingPartySide(traceId, cause, displayMessage, subType, redirectUri)
 
     fun wallet(subType: WalletSideSubType) =
         PresentationError.WalletSide(traceId, cause, displayMessage, subType)
@@ -256,12 +248,6 @@ private fun classifyIoError(ioCause: Throwable, factory: ErrorFactory): Presenta
 
         else -> factory.relyingParty(RelyingPartySideSubType.RELYING_PARTY_UNREACHABLE)
     }
-}
-
-/** Detects the `IllegalStateException` carrying [VERIFIER_REJECTION_MESSAGE]. */
-private fun isVerifierRejection(throwable: Throwable): Boolean {
-    val message = throwable.message ?: return false
-    return throwable is IllegalStateException && message.contains(VERIFIER_REJECTION_MESSAGE)
 }
 
 /**

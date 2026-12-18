@@ -20,7 +20,16 @@ import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.businesslogic.config.EnvironmentConfig
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedBlock
 import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedStoreImpl
+import org.sprind.wallet.businesslogic.controller.deviceunusable.DeviceUnusableBlock
+import org.sprind.wallet.businesslogic.controller.deviceunusable.DeviceUnusableReason
+import org.sprind.wallet.businesslogic.controller.deviceunusable.DeviceUnusableStore
+import org.sprind.wallet.businesslogic.controller.deviceupdate.DeviceUpdateBlock
+import org.sprind.wallet.businesslogic.controller.deviceupdate.DeviceUpdateReason
+import org.sprind.wallet.businesslogic.controller.deviceupdate.DeviceUpdateRequiredStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.sprind.wallet.flags.FeatureFlagManager
 import org.sprind.wallet.flags.FeatureFlagUpdateService
 import org.sprind.wallet.flags.models.FeatureFlag
@@ -173,6 +182,65 @@ class AppBlockingControllerTest {
     }
 
     @Test
+    fun `device update required blocks when nothing else does`() {
+        val controller = controller(deviceUpdateReason = DeviceUpdateReason.OUTDATED_PATCH_LEVEL)
+
+        assertEquals(AppBlockingState.DeviceUpdateRequired, controller.blockingState(allRules))
+    }
+
+    @Test
+    fun `default rule set evaluates the device update rule`() {
+        val controller = controller(deviceUpdateReason = DeviceUpdateReason.OUTDATED_OS_VERSION)
+
+        assertEquals(AppBlockingState.DeviceUpdateRequired, controller.blockingState())
+    }
+
+    @Test
+    fun `minimum app version has priority over device update required`() {
+        val controller = controller(
+            isAppVersionOutdated = true,
+            deviceUpdateReason = DeviceUpdateReason.DEVICE_VULNERABLE_FIXABLE,
+        )
+
+        assertEquals(AppBlockingState.MinimumAppVersion, controller.blockingState(allRules))
+    }
+
+    @Test
+    fun `wallet revoked and platform authentication have priority over device update required`() {
+        val reason = DeviceUpdateReason.OUTDATED_OS_VERSION
+
+        assertEquals(
+            AppBlockingState.WalletRevoked,
+            controller(isRevoked = true, deviceUpdateReason = reason).blockingState(allRules),
+        )
+        assertEquals(
+            AppBlockingState.PlatformAuthentication,
+            controller(shouldShowBlockingScreen = true, deviceUpdateReason = reason).blockingState(allRules),
+        )
+    }
+
+    @Test
+    fun `device unusable has priority over every other block`() {
+        val controller = controller(
+            minimumAppVersion = "2.0.0",
+            shouldShowBlockingScreen = true,
+            isRevoked = true,
+            isAppVersionOutdated = true,
+            deviceUpdateReason = DeviceUpdateReason.OUTDATED_OS_VERSION,
+            deviceUnusableReason = DeviceUnusableReason.SECURITY_VIOLATION,
+        )
+
+        assertEquals(AppBlockingState.DeviceUnusable, controller.blockingState(allRules))
+    }
+
+    @Test
+    fun `default rule set evaluates the device unusable rule`() {
+        val controller = controller(deviceUnusableReason = DeviceUnusableReason.INVALID_BOOTLOADER_STATE)
+
+        assertEquals(AppBlockingState.DeviceUnusable, controller.blockingState())
+    }
+
+    @Test
     fun `invalid minimum app version is ignored`() {
         val controller = controller(
             appVersion = "1.0.0",
@@ -204,6 +272,8 @@ class AppBlockingControllerTest {
         shouldShowBlockingScreen: Boolean = false,
         isRevoked: Boolean = false,
         isAppVersionOutdated: Boolean = false,
+        deviceUpdateReason: DeviceUpdateReason? = null,
+        deviceUnusableReason: DeviceUnusableReason? = null,
         updateService: FakeFeatureFlagUpdateService = FakeFeatureFlagUpdateService(),
         featureFlagManager: FakeFeatureFlagManager = FakeFeatureFlagManager(minimumAppVersion),
     ) = AppBlockingControllerImpl(
@@ -212,13 +282,21 @@ class AppBlockingControllerTest {
         featureFlagUpdateService = updateService,
         platformAuthenticationProvider = FakePlatformAuthenticationProvider(shouldShowBlockingScreen),
         walletRevokedProvider = WalletRevokedProvider { isRevoked },
-        appVersionOutdatedStore = AppVersionOutdatedStoreImpl().apply { if (isAppVersionOutdated) markOutdated() },
+        appVersionOutdatedStore = AppVersionOutdatedStoreImpl().apply {
+            if (isAppVersionOutdated) {
+                markOutdated(AppVersionOutdatedBlock(errorCode = "OUTDATED_APP_VERSION", traceId = null))
+            }
+        },
+        deviceUpdateRequiredStore = FakeDeviceUpdateRequiredStore(deviceUpdateReason),
+        deviceUnusableStore = FakeDeviceUnusableStore(deviceUnusableReason),
     )
 
     private val allRules = setOf(
+        AppBlockingRule.DeviceUnusable,
         AppBlockingRule.WalletRevoked,
         AppBlockingRule.PlatformAuthentication,
         AppBlockingRule.MinimumAppVersion,
+        AppBlockingRule.DeviceUpdateRequired,
     )
 }
 
@@ -261,4 +339,32 @@ private class FakePlatformAuthenticationProvider(
 ) : PlatformAuthenticationProvider {
 
     override fun shouldShowBlockingScreen(): Boolean = shouldShowBlockingScreen
+}
+
+private class FakeDeviceUpdateRequiredStore(reason: DeviceUpdateReason?) : DeviceUpdateRequiredStore {
+    private val block = MutableStateFlow(reason?.let { DeviceUpdateBlock(it, errorCode = it.name, traceId = null) })
+    override val blockFlow: StateFlow<DeviceUpdateBlock?> = block
+
+    override fun markRequired(block: DeviceUpdateBlock) {
+        this.block.value = block
+    }
+
+    override fun clear() {
+        block.value = null
+    }
+}
+
+private class FakeDeviceUnusableStore(reason: DeviceUnusableReason?) : DeviceUnusableStore {
+    private val block = MutableStateFlow(reason?.let { DeviceUnusableBlock(it, errorCode = it.name, traceId = null) })
+    override val blockFlow: StateFlow<DeviceUnusableBlock?> = block
+
+    override fun load(): DeviceUnusableBlock? = block.value
+
+    override fun isWipePending(): Boolean = false
+
+    override fun markBlocked(block: DeviceUnusableBlock) {
+        this.block.value = block
+    }
+
+    override fun markWiped() = Unit
 }

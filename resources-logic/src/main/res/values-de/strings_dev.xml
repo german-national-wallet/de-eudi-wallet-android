@@ -45,4 +45,24 @@
     <string name="issuance_issuer_not_verified_error">Der Anbieter konnte nicht verifiziert werden. Das liegt nicht an deiner Wallet. Bitte probiere es später noch einmal.</string>
 
     <string name="generic_default_document_name">Dokument</string>
+
+    <string name="settings_rate_limits_title">Ratenlimits</string>
+    <string name="settings_rate_limits_retry_after_seconds">Retry-After: 30 s</string>
+    <string name="settings_rate_limits_retry_after_minutes">Retry-After: 90 s</string>
+    <string name="settings_rate_limits_retry_after_unknown">Ohne Retry-After</string>
+    <string name="settings_rate_limits_fake_429_section">Fake-HTTP-429 in den echten Abläufen</string>
+    <string name="settings_rate_limits_fake_429_description">Beantwortet die nächste Anfrage an den gewählten Dienst mit 429, wie das Gateway. Bleibt über einen Neustart erhalten, trifft also auch die Registrierung beim Start, und wird nur einmal verwendet: der erneute Versuch geht durch.</string>
+    <string name="settings_rate_limits_fake_429_target_mdvm">MDVM (App-Attestierung)</string>
+    <string name="settings_rate_limits_fake_429_target_wpb">WPB (Registrierung, Wallet-Attestierung)</string>
+    <string name="settings_rate_limits_fake_429_target_rwsca">RWSCA (Remote-HSM)</string>
+    <string name="settings_rate_limits_fake_429_target_pid_issuer">PID-Anbieter</string>
+    <string name="settings_rate_limits_fake_429_target_other_host">Anderer Host (Relying Party, Aussteller)</string>
+    <string name="settings_rate_limits_fake_429_arm">Fake-429 scharf schalten</string>
+    <string name="settings_rate_limits_fake_429_disarm">Entschärfen</string>
+    <string name="settings_rate_limits_fake_429_armed">Scharf: %1$s, %2$s</string>
+    <string name="settings_rate_limits_fake_429_not_armed">Nicht scharf</string>
+    <string name="settings_mdvm_errors_title">MDVM-Fehler</string>
+    <string name="settings_mdvm_errors_banner">Die nächste MDVM-Anfrage schlägt mit dem gewählten Fehler fehl, danach schaltet sich die Simulation ab. Jede Anfrage verbraucht ihn: eine, die den Fehler anzeigt, etwa bei der PIN-Eingabe, oder eine im Hintergrund, die nichts anzeigt.</string>
+    <string name="settings_mdvm_errors_off">Aus</string>
+    <string name="settings_mdvm_errors_wipes_data">Löscht alle Wallet-Daten</string>
 </resources>

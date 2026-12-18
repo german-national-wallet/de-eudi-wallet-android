@@ -23,6 +23,9 @@ import eu.europa.ec.uilogic.navigation.helper.generateComposableArguments
 import eu.europa.ec.uilogic.navigation.helper.generateComposableNavigationLink
 import kotlinx.serialization.json.Json
 
+/** The navigation argument carrying the credential types to issue, see [credentialTypesFromArg]. */
+const val CredentialTypesArg = "credentialTypes"
+
 /**
  * The route of [CardReaderScreens.Reader] that reads the eID card to issue [credentialTypes].
  * Shared by every entry point into the eID card flow (the overview, the missing Digital ID
@@ -36,7 +39,15 @@ fun cardReaderIssuanceRoute(credentialTypes: Set<CredentialConfigurationIdentifi
                 "flowType" to IssuanceFlowUiConfig.fromIssuanceFlowUiConfig(
                     IssuanceFlowUiConfig.NO_DOCUMENT
                 ),
-                "credentialTypes" to Json.encodeToString(credentialTypes),
+                CredentialTypesArg to Json.encodeToString(credentialTypes),
             )
         ),
     )
+
+/**
+ * Reads the [CredentialTypesArg] written by [cardReaderIssuanceRoute]. An absent, empty or
+ * malformed argument yields no credential types instead of crashing the screen.
+ */
+fun credentialTypesFromArg(arg: String?): Set<CredentialConfigurationIdentifier> =
+    arg?.let { runCatching { Json.decodeFromString<Set<CredentialConfigurationIdentifier>>(it) }.getOrNull() }
+        .orEmpty()

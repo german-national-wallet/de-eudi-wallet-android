@@ -379,6 +379,8 @@ class FcmRegistrationSyncTest {
         override fun getLong(key: String) = values[key] as? Long
         override fun setLong(key: String, value: Long) { values[key] = value }
         override fun setLongSync(key: String, value: Long) { values[key] = value }
+        override fun getString(key: String) = values[key] as? String
+        override fun setStringSync(key: String, value: String) { values[key] = value }
         override fun clear(key: String) { values.remove(key) }
     }
 

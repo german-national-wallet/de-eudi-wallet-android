@@ -67,21 +67,22 @@ class PidIssuanceErrorDialogTest {
     }
 
     @Test
-    fun `a rate limit during PID issuance only offers to retry later`() {
-        val config = NetworkFailure.RateLimited(
-            retryAt = Instant.parse("2026-10-24T10:05:00Z"),
-        ).toPidIssuanceErrorDialogConfig(
+    fun `a rate limit during PID issuance counts down to retrying, or cancels`() {
+        val retryAt = Instant.parse("2026-10-24T10:05:00Z")
+        val config = NetworkFailure.RateLimited(retryAt).toPidIssuanceErrorDialogConfig(
             onRetry = { calls += "retry" },
             onCancel = { calls += "cancel" },
             onDismiss = { calls += "dismiss" },
         )
 
-        assertEquals(R.string.global_timeout_too_many_requests_title, config.titleRes)
-        assertNull(config.secondaryButtonTextRes)
+        assertEquals(R.string.global_server_busy_title, config.titleRes)
+        assertEquals(retryAt, config.primaryButtonEnabledAt)
+        assertEquals(R.string.global_cancel_button, config.secondaryButtonTextRes)
         assertFalse(config.dismissable)
 
         config.onPrimaryButtonClick()
-        assertEquals(listOf("dismiss"), calls)
+        config.onSecondaryButtonClick()
+        assertEquals(listOf("retry", "dismiss"), calls)
     }
 
     @Test

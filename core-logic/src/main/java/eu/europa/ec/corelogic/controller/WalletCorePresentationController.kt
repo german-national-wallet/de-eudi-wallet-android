@@ -28,7 +28,9 @@ import eu.europa.ec.corelogic.model.DisclosedDocumentDomain
 import eu.europa.ec.corelogic.securearea.exception.RwscaException
 import eu.europa.ec.corelogic.util.EudiWalletListenerWrapper
 import eu.europa.ec.eudi.iso18013.transfer.TransferEvent
+import eu.europa.ec.eudi.iso18013.transfer.response.Request
 import eu.europa.ec.eudi.iso18013.transfer.response.RequestProcessor
+import eu.europa.ec.eudi.iso18013.transfer.response.WrpRegistrationInfo
 import eu.europa.ec.eudi.iso18013.transfer.toKotlinResult
 import eu.europa.ec.eudi.openid4vp.Format
 import eu.europa.ec.eudi.openid4vp.dcql.DCQL
@@ -39,9 +41,7 @@ import eu.europa.ec.eudi.wallet.document.DocumentExtensions.getDefaultKeyUnlockD
 import eu.europa.ec.eudi.wallet.document.DocumentId
 import eu.europa.ec.eudi.wallet.transfer.openId4vp.dcql.ProcessedDcqlRequest
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
-import org.sprind.wallet.corelogic.presentationerror.PresentationError
-import org.sprind.wallet.corelogic.presentationerror.PresentationStage
-import org.sprind.wallet.corelogic.presentationerror.mapToPresentationError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -56,10 +56,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.annotation.Scope
 import org.koin.core.annotation.Scoped
@@ -82,11 +83,17 @@ import org.sprind.wallet.corelogic.activity.newActivityLogEntry
 import org.sprind.wallet.corelogic.activity.registeredPurpose
 import org.sprind.wallet.corelogic.activity.relyingParty
 import org.sprind.wallet.corelogic.activity.toActivityCredential
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.sprind.wallet.corelogic.model.RelyingPartyRegistrationStatus
 import org.sprind.wallet.corelogic.model.toNotRegisteredOrNull
 import org.sprind.wallet.corelogic.model.toRelyingPartyRegistrationStatus
+import org.sprind.wallet.corelogic.presentationerror.PresentationError
+import org.sprind.wallet.corelogic.presentationerror.PresentationStage
+import org.sprind.wallet.corelogic.presentationerror.VerifierRejectedException
+import org.sprind.wallet.corelogic.presentationerror.mapToPresentationError
 import java.net.URI
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 sealed class PresentationControllerConfig(val initiatorRoute: String) {
@@ -279,6 +286,14 @@ interface WalletCorePresentationController {
      * @return flow that emits the create, sent, receive states
      * */
     fun observeSentDocumentsRequest(): Flow<WalletCorePartialState>
+
+    /**
+     * Matches the current request again against the documents held now, e.g. after re-issuing
+     * the PID the first match found expired or used up. Any consent given so far is dropped.
+     *
+     * @return the request as matched now, or null when it could not be matched again
+     */
+    suspend fun rematchRequest(): TransferEventPartialState.RequestReceived?
 }
 
 /**
@@ -301,6 +316,7 @@ class WalletCorePresentationControllerImpl(
     private val logController: LogController,
     private val telemetry: Telemetry,
     private val activityLog: ActivityLogRepository,
+    private val reissuanceTracker: ReissuanceTracker,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : WalletCorePresentationController {
     private val logTag = "WalletCorePresentationController"
@@ -316,6 +332,13 @@ class WalletCorePresentationControllerImpl(
     // Set by the transfer listener and read on its error callback to tell the stage of a failure.
     @Volatile
     private var processedRequest: RequestProcessor.ProcessedRequest.Success? = null
+
+    @Volatile
+    private var receivedRequest: Request? = null
+
+    /** The registration evaluated for the request as received, kept when it is matched again. */
+    @Volatile
+    private var receivedWrpRegistration: WrpRegistrationInfo? = null
 
     /** Everything the request can be satisfied with, as wallet-core computed it. */
     private var fullPresentmentSelection: CredentialSelection? = null
@@ -398,10 +421,12 @@ class WalletCorePresentationControllerImpl(
                         )
                 )
             },
-            onRequestReceived = { requestedDocumentData, _ ->
+            onRequestReceived = { requestedDocumentData, received ->
                 trySendBlocking(
                     requestedDocumentData.getOrNull()?.let { request ->
                         processedRequest = request
+                        receivedRequest = received
+                        receivedWrpRegistration = request.wrpRegistration
 
                         // The first option holds every credential the wallet can present for this
                         // request; updateRequestedDocuments() narrows it to the user's consent.
@@ -464,6 +489,7 @@ class WalletCorePresentationControllerImpl(
             }
         )
 
+        awaitReissuancesBeforeRemoteRequest()
         addListener(eventListenerWrapper)
         awaitClose {
             removeListener(eventListenerWrapper)
@@ -604,6 +630,36 @@ class WalletCorePresentationControllerImpl(
         }
     }
 
+    override suspend fun rematchRequest(): TransferEventPartialState.RequestReceived? {
+        val request = receivedRequest ?: return null
+        val processed = try {
+            withContext(dispatcher) { eudiWallet.reprocessRequest(request) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logController.e(logTag) { "Matching the request again threw: ${e.message}" }
+            return null
+        }
+        if (processed !is RequestProcessor.ProcessedRequest.Success) {
+            logController.e(logTag) {
+                "Matching the request again failed: ${(processed as? RequestProcessor.ProcessedRequest.Failure)?.error}"
+            }
+            return null
+        }
+        processedRequest = processed
+        fullPresentmentSelection = processed.presentmentSelections.firstOrNull()
+        presentmentSelection = null
+        disclosedDocuments = null
+        keyUnlockData.clear()
+        return TransferEventPartialState.RequestReceived(
+            requestData = fullPresentmentSelection?.matches.orEmpty(),
+            verifierName = verifierName,
+            verifierIsTrusted = verifierIsTrusted == true,
+            relyingPartyRegistration = relyingPartyRegistration,
+            requestedCredentialSets = processed.requestedCredentialSets(),
+        )
+    }
+
     override fun updateRequestedDocuments(
         disclosedDocuments: MutableList<DisclosedDocumentDomain>?,
     ) {
@@ -739,7 +795,7 @@ class WalletCorePresentationControllerImpl(
         reason: String? = null,
         rejection: ActivityRejection? = null,
     ) {
-        val request = processedRequest ?: return
+        if (processedRequest == null) return
         if (!activityRecorded.compareAndSet(false, true)) return
 
         val presented = if (result == ActivityResult.COMPLETED) {
@@ -751,7 +807,7 @@ class WalletCorePresentationControllerImpl(
         val interactingParty = relyingParty(
             name = verifierName,
             isTrusted = verifierIsTrusted == true,
-            registration = request.wrpRegistration,
+            registration = receivedWrpRegistration,
         )
 
         // Callers include ViewModel teardown on the main thread; the snapshot reads documents.
@@ -773,7 +829,7 @@ class WalletCorePresentationControllerImpl(
                 credentials = credentials,
                 reasonOfNoncompletion = reason,
                 rejection = rejection,
-                purpose = request.wrpRegistration.registeredPurpose(),
+                purpose = receivedWrpRegistration.registeredPurpose(),
             )
         }
     }
@@ -871,13 +927,19 @@ class WalletCorePresentationControllerImpl(
                     )
                 )
 
+                // Core reports a verifier that answered the refusal with an error as Rejected.
+                // The user already declined, so a redirect it still asks for is followed as usual.
+                is TransferEvent.Rejected -> outcome.complete(
+                    event.redirectUri?.let { RejectPresentationPartialState.Redirect(it) }
+                        ?: RejectPresentationPartialState.Failure(error = VerifierRejectedException.MESSAGE)
+                )
+
                 // Not part of the rejection flow.
                 is TransferEvent.QrEngagementReady,
                 TransferEvent.Connecting,
                 TransferEvent.Connected,
                 is TransferEvent.RequestReceived,
                 is TransferEvent.IntentToSend,
-                is TransferEvent.Rejected,
                 TransferEvent.Disconnected -> Unit
             }
         }
@@ -908,13 +970,22 @@ class WalletCorePresentationControllerImpl(
      *
      * A remote (OpenID4VP) presentation must be stopped via [stopRemotePresentation]; calling only
      * [stopProximityPresentation] leaves the OpenID4VP manager holding its previous session, which
-     * wedges subsequent remote presentations.
+     * wedges subsequent remote presentations. That stop is process-wide, so only the controller
+     * that started the current remote session may call it, not one a newer presentation replaced.
      */
     private fun stopActivePresentation() {
         if (::_config.isInitialized && _config is PresentationControllerConfig.OpenId4VP) {
-            eudiWallet.stopRemotePresentation()
+            if (remoteSessionOwner.compareAndSet(this, null)) eudiWallet.stopRemotePresentation()
         } else {
             eudiWallet.stopProximityPresentation()
+        }
+    }
+
+    /** wallet-core picks documents on the request; a running re-issuance would delete the one picked. */
+    private suspend fun awaitReissuancesBeforeRemoteRequest() {
+        if (requireInit { _config } !is PresentationControllerConfig.OpenId4VP) return
+        if (!reissuanceTracker.awaitIdle()) {
+            logController.w(logTag) { "Re-issuance still running; fetching the request anyway" }
         }
     }
 
@@ -922,6 +993,7 @@ class WalletCorePresentationControllerImpl(
         val config = requireInit { _config }
         eudiWallet.addTransferEventListener(listener)
         if (config is PresentationControllerConfig.OpenId4VP) {
+            remoteSessionOwner.set(this)
             eudiWallet.startRemotePresentation(config.uri.toUri())
         }
     }
@@ -938,6 +1010,8 @@ class WalletCorePresentationControllerImpl(
         return block()
     }
 }
+
+private val remoteSessionOwner = AtomicReference<WalletCorePresentationControllerImpl?>(null)
 
 private val REJECTION_TIMEOUT = 30.seconds
 

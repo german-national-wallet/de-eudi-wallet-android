@@ -16,6 +16,7 @@
 
 package eu.europa.ec.corelogic.di
 
+import android.app.Application
 import android.content.Context
 import com.governikus.ausweisapp.sdkwrapper.SDKWrapper
 import eu.europa.ec.authenticationlogic.controller.appattestation.AppAttestationController
@@ -73,9 +74,13 @@ import org.sprind.wallet.businesslogic.config.UserRuntimeConfig
 import org.sprind.wallet.businesslogic.controller.log.RecentLogsBuffer
 import org.sprind.wallet.businesslogic.controller.crypto.EcKeyPairController
 import org.sprind.wallet.corelogic.config.PidConfigurationOverridesProvider
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.sprind.wallet.corelogic.eid.AusweisSdkPort
 import org.sprind.wallet.corelogic.eid.EidEngine
 import org.sprind.wallet.corelogic.eid.EidEngineImpl
+import org.sprind.wallet.corelogic.issuance.CustomTabAuthorizationHandler
+import org.sprind.wallet.corelogic.issuance.CustomTabLauncher
+import org.sprind.wallet.corelogic.issuance.ForegroundActivityCustomTabLauncher
 import org.sprind.wallet.corelogic.platformauth.PlatformAuthInvariant
 import eu.europa.ec.authenticationlogic.controller.storage.WalletPinUnBlockTimeStorageController
 import org.sprind.wallet.authenticationlogic.controller.mdvm.MdvmKeyManager
@@ -138,6 +143,15 @@ fun provideAusweisAuthorizationHandler(
     refreshUrlInteractor: RefreshUrlInteractor,
 ): AusweisSdkAuthorizationHandler =
     AusweisSdkAuthorizationHandler(eidEngine, userRuntimeConfig, refreshUrlInteractor)
+
+// At start: the launcher learns the resumed activity from lifecycle callbacks it registers.
+@Single(createdAtStart = true)
+fun provideCustomTabLauncher(application: Application): CustomTabLauncher =
+    ForegroundActivityCustomTabLauncher(application)
+
+@Single
+fun provideCustomTabAuthorizationHandler(launcher: CustomTabLauncher): CustomTabAuthorizationHandler =
+    CustomTabAuthorizationHandler(launcher)
 
 @Factory
 fun provideRefreshUrlInteractor(
@@ -229,6 +243,7 @@ fun provideWalletCoreConfig(
     androidKeystoreSecureArea: AndroidKeystoreSecureArea,
     multipazStorage: org.multipaz.storage.Storage,
     @OpenId4VciVp openId4VciVpKtorHttpClient: HttpClient,
+    walletCoreLogController: WalletCoreLogController,
 ): WalletCoreConfig = WalletCoreConfigImpl(
     context,
     configLogic,
@@ -237,6 +252,7 @@ fun provideWalletCoreConfig(
     androidKeystoreSecureArea,
     multipazStorage,
     openId4VciVpKtorHttpClient,
+    walletCoreLogController,
 )
 
 @Single
@@ -258,6 +274,7 @@ fun provideWalletCoreDocumentsController(
     walletCoreConfig: WalletCoreConfig,
     configLogic: ConfigLogic,
     authorizationHandler: AusweisSdkAuthorizationHandler,
+    customTabAuthorizationHandler: CustomTabAuthorizationHandler,
     hardwareKeyStorageController: HardwareKeyStorageController,
     appAttestationController: AppAttestationController,
     logController: LogController,
@@ -265,6 +282,7 @@ fun provideWalletCoreDocumentsController(
     telemetry: org.sprind.wallet.analyticslogic.controller.Telemetry,
     pidConfigurationOverridesProvider: PidConfigurationOverridesProvider,
     activityLogRepository: ActivityLogRepository,
+    reissuanceTracker: ReissuanceTracker,
 ): WalletCoreDocumentsController {
     return WalletCoreDocumentsControllerImpl(
         resourceProvider,
@@ -272,6 +290,7 @@ fun provideWalletCoreDocumentsController(
         walletCoreConfig,
         { configLogic.environmentConfig.pidIssuerURL },
         authorizationHandler,
+        customTabAuthorizationHandler,
         hardwareKeyStorageController,
         appAttestationController = appAttestationController,
         logController = logController,
@@ -279,8 +298,13 @@ fun provideWalletCoreDocumentsController(
         telemetry = telemetry,
         pidConfigurationOverridesProvider = pidConfigurationOverridesProvider,
         activityLog = activityLogRepository,
+        reissuanceTracker = reissuanceTracker,
     )
 }
+
+@Single
+fun provideReissuanceTracker(): ReissuanceTracker = ReissuanceTracker()
+
 @Single
 fun provideSignatureProvider() = SignatureProvider()
 
@@ -379,6 +403,12 @@ private val pinSessionClearCallback = object : ScopeCallback {
 fun getOrCreatePresentationScope(): org.koin.core.scope.Scope =
     KoinPlatform.getKoin().getOrCreateScope<WalletPresentationScope>(PRESENTATION_SCOPE_ID)
         .also { it.registerCallback(pinSessionClearCallback) }
+
+/** Opens a fresh presentation scope; one still open belongs to a presentation not yet torn down. */
+fun openNewPresentationScope(): org.koin.core.scope.Scope {
+    closePresentationScope(currentPresentationScope())
+    return getOrCreatePresentationScope()
+}
 
 /**
  * The presentation scope open right now, if any. A presentation captures it when it starts, so it

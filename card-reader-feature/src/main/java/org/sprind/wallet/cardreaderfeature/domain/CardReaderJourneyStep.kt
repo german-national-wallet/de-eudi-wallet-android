@@ -31,8 +31,6 @@ val CardReaderRoute.journeyStep: IssuanceJourneyStep?
         CardReaderRoute.ENTER_PIN,
         CardReaderRoute.PIN_BLOCKED_ERROR,
         CardReaderRoute.ENTER_CAN,
-        CardReaderRoute.ENTER_CAN_SUCCESS,
-        CardReaderRoute.ENTER_PUK,
         -> IssuanceJourneyStep.CARD_PIN
 
         CardReaderRoute.NFC_SCAN_EID_PIN,
@@ -48,6 +46,11 @@ val CardReaderRoute.journeyStep: IssuanceJourneyStep?
         // Before the journey: the two onboarding questions and the overview that announces it.
         // Off the journey: the citizen office dead end, and the change PIN detour, which walks its
         // own steps and gets them here once their design lands.
+        // Between the CAN and the last PIN entry, and the blocked PIN after it: the designs draw
+        // these warnings without the header.
+        CardReaderRoute.ENTER_CAN_SUCCESS,
+        CardReaderRoute.LAST_TRY_PIN,
+        CardReaderRoute.EID_BLOCKED,
         CardReaderRoute.ONBOARDING_CARD,
         CardReaderRoute.ONBOARDING_PIN,
         CardReaderRoute.PROGRESS_STEPS,

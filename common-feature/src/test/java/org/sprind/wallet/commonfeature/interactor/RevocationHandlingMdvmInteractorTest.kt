@@ -25,6 +25,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.any
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -32,6 +33,7 @@ import org.junit.Assert.assertTrue
 import org.mockito.kotlin.verifyNoInteractions
 import org.sprind.wallet.authenticationlogic.model.MdvmRegistration
 import org.sprind.wallet.authenticationlogic.model.toMdvmError
+import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocation
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.corelogic.revocation.WalletRevocationHandler
 import org.sprind.wallet.networklogic.common.model.ApiResult
@@ -62,7 +64,15 @@ class RevocationHandlingMdvmInteractorTest {
         wi_mdvm_auth_keys_alias = "test-key-alias",
     )
 
-    private val accountRevokedError = MdvmErrorResponse(code = MdvmErrorType.ACCOUNT_REVOKED.code).toMdvmError()
+    private val accountRevokedError = MdvmErrorResponse(
+        code = MdvmErrorType.ACCOUNT_REVOKED.code,
+        traceId = TRACE_ID,
+    ).toMdvmError()
+
+    private val expectedRevocation = WalletRevocation(
+        errorCode = MdvmErrorType.ACCOUNT_REVOKED.code,
+        traceId = TRACE_ID,
+    )
 
     private val transientError = MdvmErrorResponse(code = "TRANSIENT_ERROR").toMdvmError()
 
@@ -86,7 +96,7 @@ class RevocationHandlingMdvmInteractorTest {
         val actual = subject.mdvmRegistration()
 
         assertEquals(result, actual)
-        verify(revocationHandler).lockWallet()
+        verify(revocationHandler).lockWallet(expectedRevocation)
     }
 
     @Test
@@ -97,7 +107,7 @@ class RevocationHandlingMdvmInteractorTest {
         val actual = subject.mdvmRegistration(forceRenewal = true)
 
         assertEquals(result, actual)
-        verify(revocationHandler).lockWallet()
+        verify(revocationHandler).lockWallet(expectedRevocation)
     }
 
     @Test
@@ -108,7 +118,7 @@ class RevocationHandlingMdvmInteractorTest {
         val actual = subject.mdvmRegistration()
 
         assertEquals(result, actual)
-        verify(revocationHandler, never()).lockWallet()
+        verify(revocationHandler, never()).lockWallet(any())
     }
 
     @Test
@@ -119,7 +129,7 @@ class RevocationHandlingMdvmInteractorTest {
         val actual = subject.mdvmRegistration()
 
         assertEquals(result, actual)
-        verify(revocationHandler, never()).lockWallet()
+        verify(revocationHandler, never()).lockWallet(any())
     }
 
     @Test
@@ -131,6 +141,10 @@ class RevocationHandlingMdvmInteractorTest {
 
             assertTrue(actual is ApiResult.Failure && actual.error.type == MdvmErrorType.ACCOUNT_REVOKED)
             verifyNoInteractions(delegate)
-            verify(revocationHandler, never()).lockWallet()
+            verify(revocationHandler, never()).lockWallet(any())
         }
+
+    private companion object {
+        const val TRACE_ID = "trace-revoked"
+    }
 }

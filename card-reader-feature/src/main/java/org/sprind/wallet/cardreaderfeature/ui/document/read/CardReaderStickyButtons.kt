@@ -34,6 +34,8 @@ import eu.europa.ec.uilogic.component.wrap.WrapStickyTwoButtons
 import eu.europa.ec.uilogic.component.wrap.stickyBottomInsets
 import org.sprind.wallet.cardreaderfeature.domain.CardReaderRoute
 import org.sprind.wallet.cardreaderfeature.domain.isNfcPrompt
+import org.sprind.wallet.cardreaderfeature.ui.document.can.EidBlockedTexts
+import org.sprind.wallet.cardreaderfeature.ui.document.can.LastTryPinTexts
 import org.sprind.wallet.cardreaderfeature.ui.document.read.Event.BottomSheet.UpdateBottomSheetState
 import org.sprind.wallet.uilogic.component.ButtonNavigationBottom
 import org.sprind.wallet.uilogic.component.NavigationCardButton
@@ -262,8 +264,33 @@ internal fun CardReaderStickyButtons(
                 primaryText = stringResource(R.string.pid_issuance_can_success_prim_button),
                 secondaryText = stringResource(R.string.pid_issuance_can_success_sec_button),
                 paddingValues = padding,
-                onPrimaryClick = { onEventSend(Event.AcceptRightsAndEnterPin) },
+                onPrimaryClick = { onEventSend(Event.OnContinueToLastTryClick) },
                 onSecondaryClick = { onEventSend(UpdateBottomSheetState(isOpen = true)) }
+            )
+        }
+
+        CardReaderRoute.LAST_TRY_PIN -> {
+            val texts = LastTryPinTexts.forFlow(state.activeFlowType)
+            WrapStickyStackedButtons(
+                primaryText = stringResource(texts.primaryButton),
+                secondaryText = stringResource(texts.secondaryButton),
+                paddingValues = padding,
+                primaryTrailingIcon = AppIcons.ArrowRightLong,
+                secondaryLeadingIcon = AppIcons.Help,
+                onPrimaryClick = { onEventSend(Event.OnEnterLastTryPinClick) },
+                onSecondaryClick = { onEventSend(UpdateBottomSheetState(isOpen = true)) }
+            )
+        }
+
+        CardReaderRoute.EID_BLOCKED -> {
+            val texts = EidBlockedTexts.forFlow(state.activeFlowType)
+            WrapStickyStackedButtons(
+                primaryText = stringResource(texts.openAusweisAppButton),
+                secondaryText = stringResource(texts.restartButton),
+                paddingValues = padding,
+                primaryTrailingIcon = AppIcons.Launch,
+                onPrimaryClick = { onEventSend(Event.OnOpenAusweisAppClick) },
+                onSecondaryClick = { onEventSend(Event.OnRestartAfterPinBlockedClick) }
             )
         }
 

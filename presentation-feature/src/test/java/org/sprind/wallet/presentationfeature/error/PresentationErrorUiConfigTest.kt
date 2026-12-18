@@ -25,13 +25,15 @@ import org.robolectric.annotation.Config
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
 import org.sprind.wallet.networklogic.common.HttpRateLimitedException
 import org.sprind.wallet.networklogic.trace.TracedIOException
-import java.time.ZoneOffset
-import java.util.Locale
+import org.sprind.wallet.uilogic.component.dialog.TimeLeft
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+
+private val RATE_LIMIT_NOW = Instant.parse("2026-10-26T10:00:00Z")
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = TestApplication::class)
@@ -524,6 +526,10 @@ class PresentationErrorUiConfigTest {
      * expose a `Kind.RETRY` primary (or secondary) action exactly when its
      * `RecommendedAction` permits retry; blocking-layout classes never offer retry
      * by design, so only their taxonomy is asserted.
+     *
+     * A rate limit that says how long to wait (WD-5474) is the one delayed retry: its
+     * "Try again" counts down first, so it does not count as an immediate retry, and only
+     * a `RETRY_LATER` class may offer it.
      */
     @Test
     fun `retry is offered exactly for taxonomy classes whose action permits it`() {
@@ -562,21 +568,36 @@ class PresentationErrorUiConfigTest {
                     )
                     add(error to error.recommendedAction)
                 }
+                // The entries above carry no cause; a 429 with Retry-After takes another path.
+                val rateLimitedWithRetryAt = rateLimited(retryAt = RATE_LIMIT_NOW + 2.minutes)
+                add(rateLimitedWithRetryAt to rateLimitedWithRetryAt.recommendedAction)
             }
 
+        var delayedRetries = 0
         classes.forEach { (error, recommendedAction) ->
             val config = PresentationErrorUiConfig.from(error, traceIdFallback = { "fallback" })
             if (config.layout == PresentationErrorLayout.DIALOG) {
-                val hasRetry = config.primaryAction.kind == PresentationErrorAction.Kind.RETRY ||
+                val delayedRetry = config.primaryActionEnabledAt != null &&
+                    config.primaryAction.kind == PresentationErrorAction.Kind.RETRY
+                val immediateRetry = (config.primaryAction.kind == PresentationErrorAction.Kind.RETRY && !delayedRetry) ||
                     config.secondaryAction?.kind == PresentationErrorAction.Kind.RETRY
                 assertEquals(
                     recommendedAction.permitsRetry(),
-                    hasRetry,
+                    immediateRetry,
                     "Retry affordance mismatch for ${error.errorCode} " +
                         "(RecommendedAction=$recommendedAction)",
                 )
+                if (delayedRetry) {
+                    delayedRetries++
+                    assertEquals(
+                        PresentationError.RecommendedAction.RETRY_LATER,
+                        recommendedAction,
+                        "Delayed retry for ${error.errorCode}, whose action is not RETRY_LATER",
+                    )
+                }
             }
         }
+        assertEquals(1, delayedRetries, "The 429 with Retry-After must offer its delayed retry")
     }
 
     @Test
@@ -640,33 +661,56 @@ class PresentationErrorUiConfigTest {
     }
 
     @Test
-    fun `rate limiting offers retrying later at the time the relying party gave`() {
-        val error = PresentationErrorUiConfig.from(
-            rateLimited(retryAt = Instant.parse("2026-10-26T10:05:00Z")),
-            zone = ZoneOffset.UTC,
-            locale = Locale.UK,
-            traceIdFallback = traceFallback,
-        )
+    fun `rate limiting counts down to a retry, and offers cancelling`() {
+        val retryAt = RATE_LIMIT_NOW + 2.minutes
+        val error = errorOf(rateLimited(retryAt = retryAt))
 
-        assertEquals(R.string.global_timeout_too_many_requests_title, error.titleRes)
+        assertEquals(PresentationErrorLayout.DIALOG, error.layout)
+        assertEquals(R.string.global_server_busy_title, error.titleRes)
         assertEquals(R.string.global_timeout_too_many_requests_paragraph_dev, error.bodyRes)
-        assertEquals(listOf<Any>("10:05"), error.bodyArgs)
-        assertEquals(PresentationErrorAction.Kind.DISMISS, error.primaryAction.kind)
-        assertEquals(R.string.global_timeout_too_many_requests_prim_button, error.primaryAction.labelRes)
-        assertNull(error.secondaryAction)
+        assertEquals(listOf(TimeLeft(until = retryAt)), error.bodyArgs)
+        assertEquals(retryAt, error.primaryActionEnabledAt)
+        assertEquals(PresentationErrorAction.Kind.RETRY, error.primaryAction.kind)
+        assertEquals(R.string.global_timeout_slow_internet_error_prim_button, error.primaryAction.labelRes)
+        assertEquals(PresentationErrorAction.Kind.DISMISS, error.secondaryAction?.kind)
+        assertEquals(R.string.global_cancel_button, error.secondaryAction?.labelRes)
         assertNull(error.errorCode)
 
-        val dialog = error.toGenericErrorDialogConfig(onRetry = {}, onReportIssue = {}, onDismiss = {})
-        assertEquals(listOf<Any>("10:05"), dialog.bodyTextArgs)
+        val calls = mutableListOf<String>()
+        val dialog = error.toGenericErrorDialogConfig(
+            onRetry = { calls += "retry" },
+            onReportIssue = {},
+            onDismiss = { calls += "dismiss" },
+        )
+        assertEquals(listOf(TimeLeft(until = retryAt)), dialog.bodyTextArgs)
+        assertEquals(retryAt, dialog.primaryButtonEnabledAt)
+        dialog.onPrimaryButtonClick()
+        dialog.onSecondaryButtonClick()
+        assertEquals(listOf("retry", "dismiss"), calls)
     }
 
     @Test
     fun `rate limiting without a retry time falls back to the generic text`() {
         val error = errorOf(rateLimited(retryAt = null))
 
-        assertEquals(R.string.global_timeout_too_many_requests_title, error.titleRes)
+        assertEquals(R.string.global_server_busy_title, error.titleRes)
         assertEquals(R.string.global_error_paragraph, error.bodyRes)
         assertEquals(emptyList(), error.bodyArgs)
+        assertNull(error.primaryActionEnabledAt)
+        assertEquals(PresentationErrorAction.Kind.DISMISS, error.primaryAction.kind)
+        assertNull(error.secondaryAction)
+    }
+
+    @Test
+    fun `withoutRetry leaves a rate limit only its cancel, still saying how long to wait`() {
+        val error = errorOf(rateLimited(retryAt = RATE_LIMIT_NOW + 2.minutes)).withoutRetry()
+
+        assertNull(error.primaryActionEnabledAt)
+        assertEquals(PresentationErrorAction.Kind.DISMISS, error.primaryAction.kind)
+        assertEquals(R.string.global_cancel_button, error.primaryAction.labelRes)
+        assertNull(error.secondaryAction)
+        assertEquals(listOf(TimeLeft(until = RATE_LIMIT_NOW + 2.minutes)), error.bodyArgs)
+        assertNull(error.toGenericErrorDialogConfig(onRetry = {}, onReportIssue = {}, onDismiss = {}).primaryButtonEnabledAt)
     }
 
     //endregion

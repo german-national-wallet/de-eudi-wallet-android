@@ -47,6 +47,19 @@ class EnvironmentConfigImplTest {
         }
     }
 
+    /**
+     * WD-5524: a request fails after 30s without a response (matches iOS). This checks one flavor;
+     * the others get the same values because the properties are final in [EnvironmentConfig].
+     */
+    @Test
+    fun `http requests time out after 30 seconds`() {
+        val config = EnvironmentConfigImpl(LogConfigImpl())
+
+        Assert.assertEquals(30L, config.connectTimeoutSeconds)
+        Assert.assertEquals(30L, config.readTimeoutSeconds)
+        Assert.assertEquals(30L, config.writeTimeoutSeconds)
+    }
+
     @Test
     fun `the wallet backend host is covered by a pinned pattern`() {
         val config = EnvironmentConfigImpl(LogConfigImpl())

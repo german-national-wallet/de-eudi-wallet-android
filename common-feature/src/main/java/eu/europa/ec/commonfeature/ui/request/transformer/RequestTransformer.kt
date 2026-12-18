@@ -133,6 +133,7 @@ class RequestTransformer {
                 val readableName: String =
                     getReadableName(
                         fieldName = identifier,
+                        claimPath = requestedClaim.toLeafLookupPath(storageDocument.format),
                         resourceProvider = resourceProvider,
                         issuerMetadata = storageDocument.issuerMetadata
                     )
@@ -208,18 +209,22 @@ class RequestTransformer {
     // 3. Return original field name if no match found
     private fun getReadableName(
         fieldName: String,
+        claimPath: List<String>,
         resourceProvider: ResourceProvider,
         issuerMetadata: eu.europa.ec.eudi.wallet.document.metadata.IssuerMetadata?
     ): String {
-        val metadataName = issuerMetadata?.claims
-            ?.find { it.path.joinToString(".") == fieldName }
+        // mdoc metadata paths start with the namespace, which fieldName lacks; some issuers
+        // list the bare element name instead, so the namespaced path is tried first.
+        val metadataClaims = issuerMetadata?.claims.orEmpty()
+        val metadataName = (metadataClaims.firstOrNull { it.path == claimPath }
+            ?: metadataClaims.firstOrNull { it.path.joinToString(".") == fieldName })
             ?.display
             ?.getLocalizedClaimName(
                 userLocale = resourceProvider.getLocale(),
                 fallback = ""
             )
 
-        if (!metadataName.isNullOrEmpty()) return metadataName
+        if (!metadataName.isNullOrBlank()) return metadataName
 
         val hardcodedName = when (fieldName) {
             "age_over_65" -> resourceProvider.getString(R.string.pid_presentation_data_consent_label_age_over_65)
@@ -244,6 +249,10 @@ class RequestTransformer {
             "resident_postal_code" -> resourceProvider.getString(R.string.pid_issuance_data_consent_label_resident_postal)
             "resident_city" -> resourceProvider.getString(R.string.pid_issuance_data_consent_label_resident_city)
             "resident_country" -> resourceProvider.getString(R.string.pid_issuance_data_consent_label_resident_country)
+            "birth_name" -> resourceProvider.getString(R.string.pid_presentation_data_consent_label_birth_name)
+            "academic_title" -> resourceProvider.getString(R.string.pid_issuance_data_consent_label_title)
+            "also_known_as" -> resourceProvider.getString(R.string.pid_issuance_data_consent_label_artist_name)
+            "source_document_type" -> resourceProvider.getString(R.string.pid_issuance_data_consent_label_document_type)
 
             //SD Jwt
             "birthdate" -> resourceProvider.getString(R.string.pid_presentation_data_consent_label_birth_date)

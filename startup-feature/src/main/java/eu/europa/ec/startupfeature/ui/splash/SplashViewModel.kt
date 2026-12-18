@@ -37,6 +37,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.android.annotation.KoinViewModel
 import org.sprind.wallet.commonfeature.ui.error.toErrorDialogConfig
+import org.sprind.wallet.commonfeature.ui.error.transientMdvmErrorDialogConfig
 import org.sprind.wallet.networklogic.common.NetworkFailure
 
 data class State(
@@ -54,6 +55,9 @@ sealed class Effect : ViewSideEffect {
     sealed class Navigation : Effect() {
         data class SwitchModule(val moduleRoute: ModuleRoute) : Navigation()
         data class SwitchScreen(val route: String) : Navigation()
+
+        /** Closes the app: the user acknowledged an error that leaves nothing to do here. */
+        data object Finish : Navigation()
     }
 }
 
@@ -109,6 +113,15 @@ class SplashViewModel(
                     is WalletInitialRegistrationPartialState.Failure -> {
                         result.networkFailure?.let { networkFailure ->
                             setState { copy(errorDialog = networkFailureDialog(networkFailure)) }
+                            return@collect
+                        }
+
+                        transientMdvmErrorDialogConfig(
+                            type = result.mdvmErrorType,
+                            traceId = result.traceId,
+                            onPrimaryButtonClick = ::closeApp,
+                        )?.let { dialog ->
+                            setState { copy(errorDialog = dialog) }
                             return@collect
                         }
 
@@ -177,6 +190,15 @@ class SplashViewModel(
             onRetry = ::retry,
             onDismiss = { setEvent(Event.DismissError) },
         )
+
+    /**
+     * "Got it" on the transient MDVM error sheet: the server is down, so retrying right away
+     * would fail again (and add load). The next app start registers again (WD-5499).
+     */
+    private fun closeApp() {
+        setEvent(Event.DismissError)
+        setEffect { Effect.Navigation.Finish }
+    }
 
     private fun retry() {
         setEvent(Event.DismissError)

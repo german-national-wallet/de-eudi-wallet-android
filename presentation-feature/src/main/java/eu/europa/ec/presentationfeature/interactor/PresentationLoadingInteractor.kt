@@ -29,6 +29,7 @@ import eu.europa.ec.corelogic.controller.WalletCorePresentationController
 import eu.europa.ec.corelogic.model.AuthenticationData
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import eu.europa.ec.uilogic.BuildConfig
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
 import org.sprind.wallet.corelogic.presentationerror.mapToPresentationError
 import kotlinx.coroutines.flow.Flow
@@ -58,7 +59,10 @@ sealed class PresentationLoadingSendRequestedDocumentPartialState {
 sealed class PresentationLoadingReissuePartialState {
     data object NotNeeded : PresentationLoadingReissuePartialState()
     data object Success : PresentationLoadingReissuePartialState()
-    data class Failure(val error: String) : PresentationLoadingReissuePartialState()
+    data class Failure(
+        val error: String,
+        val refreshRejected: Boolean = false,
+    ) : PresentationLoadingReissuePartialState()
     data class UserAuthenticationRequired(
         val crypto: BiometricCrypto,
         val resultHandler: DeviceAuthenticationResult,
@@ -88,6 +92,7 @@ class PresentationLoadingInteractorImpl(
     private val deviceAuthenticationInteractor: DeviceAuthenticationInteractor,
     private val resourceProvider: ResourceProvider,
     private val logController: LogController,
+    private val reissuanceTracker: ReissuanceTracker,
 ) : PresentationLoadingInteractor {
 
     private val genericErrorMessage: String
@@ -143,6 +148,7 @@ class PresentationLoadingInteractorImpl(
         reissueLowBatchDocumentsFlow(
             walletCorePresentationController = walletCorePresentationController,
             walletCoreDocumentsController = walletCoreDocumentsController,
+            reissuanceTracker = reissuanceTracker,
             logController = logController,
         )
 
@@ -201,3 +207,5 @@ class PresentationLoadingInteractorImpl(
  */
 internal val REISSUE_TIMEOUT: Duration = 30.seconds
 
+/** Upper bound on a refresh the user waits for before a presentation or on its own screen. */
+internal val PID_REFRESH_TIMEOUT: Duration = 60.seconds

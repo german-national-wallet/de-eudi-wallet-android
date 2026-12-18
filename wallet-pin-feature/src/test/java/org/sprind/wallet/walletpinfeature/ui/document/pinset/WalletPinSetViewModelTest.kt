@@ -1,23 +1,24 @@
 package org.sprind.wallet.walletpinfeature.ui.document.pinset
 
-import eu.europa.ec.commonfeature.config.IssuanceFlowUiConfig
 import eu.europa.ec.commonfeature.interactor.AddDocumentInteractor
 import eu.europa.ec.commonfeature.interactor.IssuanceEvent
 import eu.europa.ec.commonfeature.interactor.StartPinSessionResult
 import eu.europa.ec.commonfeature.interactor.RwscaPinHandler
 import org.sprind.wallet.businesslogic.model.UserPinImpl
 import eu.europa.ec.corelogic.handler.AusweisSdkAuthorizationHandler
+import eu.europa.ec.eudi.openid4vci.CredentialConfigurationIdentifier
 import eu.europa.ec.eudi.wallet.issue.openid4vci.AuthorizationResponse
 import eu.europa.ec.resourceslogic.R
+import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import eu.europa.ec.testlogic.extension.expectNoEvents
 import eu.europa.ec.testlogic.extension.runFlowTest
 import eu.europa.ec.testlogic.extension.runTest
 import eu.europa.ec.testlogic.rule.CoroutineTestRule
 import eu.europa.ec.uilogic.navigation.DashboardScreens
-import eu.europa.ec.uilogic.navigation.IssuanceScreens
 import eu.europa.ec.uilogic.navigation.helper.generateComposableNavigationLink
 import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertFalse
+import junit.framework.TestCase.assertNull
 import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
@@ -37,18 +38,25 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.analyticslogic.controller.TelemetryConstants
+import org.sprind.wallet.commonfeature.navigation.cardReaderIssuanceRoute
 import org.sprind.wallet.walletpinfeature.interactor.wscd.WscaRegistrationInteractor
 import org.sprind.wallet.walletpinfeature.interactor.wscd.WscaRegistrationResult
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlin.test.assertNotNull
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import org.sprind.wallet.corelogic.issuance.AuthorizationRedirectException
 import org.sprind.wallet.networklogic.common.NetworkFailure
-import kotlin.time.Instant
 
 private const val LIVE_SPAN_TRACE_ID = "trace-live-span"
 private const val LAST_PROPAGATED_TRACE_ID = "trace-last-propagated"
+private const val PIN_MISMATCH = "codes do not match"
+private val PID_CREDENTIAL_TYPES = setOf(
+    CredentialConfigurationIdentifier("pid-sd-jwt"),
+    CredentialConfigurationIdentifier("pid-mso-mdoc"),
+)
 
 class WalletPinSetViewModelTest {
 
@@ -69,20 +77,25 @@ class WalletPinSetViewModelTest {
     @Mock
     private lateinit var telemetry: Telemetry
 
+    @Mock
+    private lateinit var resourceProvider: ResourceProvider
+
 
     private val subject: WalletPinSetViewModel by lazy {
         WalletPinSetViewModel(
             rwscaPinHandler = rwscaPinHandler,
             wscaRegistrationInteractor = wscaRegistrationInteractor,
-            flowType = fakeFlowType,
             redirectUrl = fakeRedirectUrl,
+            credentialTypes = credentialTypes,
             addDocumentInteractor = addDocumentInteractor,
-            telemetry = telemetry
+            telemetry = telemetry,
+            resourceProvider = resourceProvider,
         )
     }
     private lateinit var closeable: AutoCloseable
 
-    private val fakeFlowType = IssuanceFlowUiConfig.NO_DOCUMENT
+    /** What the card reader handed over; set before [subject] is first used to change it. */
+    private var credentialTypes = PID_CREDENTIAL_TYPES
     private val fakeRedirectUrl =
         URLEncoder.encode("http://redirect.com", StandardCharsets.UTF_8.toString())
 
@@ -93,6 +106,8 @@ class WalletPinSetViewModelTest {
         closeable = MockitoAnnotations.openMocks(this)
         issuanceEvents = MutableSharedFlow(extraBufferCapacity = 16)
         whenever(addDocumentInteractor.issuanceEvents).thenReturn(issuanceEvents)
+        whenever(resourceProvider.getString(R.string.pid_issuance_wallet_pin_setup_error))
+            .thenReturn(PIN_MISMATCH)
     }
 
     @After
@@ -167,7 +182,6 @@ class WalletPinSetViewModelTest {
                         screen = DashboardScreens.Dashboard,
                         arguments = "",
                     ),
-                    inclusive = false,
                 ),
                 awaitItem()
             )
@@ -210,6 +224,7 @@ class WalletPinSetViewModelTest {
             val state = subject.viewState.value
             assertTrue(state.pinState.isValid)
             assertEquals("123456".length, state.pinState.buffer.length)
+            assertNull(state.pinState.supportingText)
         }
 
     @Test
@@ -227,6 +242,43 @@ class WalletPinSetViewModelTest {
 
             val state = subject.viewState.value
             assertFalse(state.pinState.isValid)
+            assertEquals(PIN_MISMATCH, state.pinState.supportingText)
+        }
+
+    @Test
+    fun `onPinConfirmUpdate with an incomplete pin, shows no mismatch`() =
+        coroutineRule.runTest {
+            subject.setEvent(Event.OnContinueAction)
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.OnPinUpdate)
+            subject.setEvent(Event.OnContinueAction)
+            subject.typeIntoPinField("123455")
+            subject.setEvent(Event.OnPinConfirmUpdate)
+
+            // A digit deleted.
+            subject.viewState.value.pinState.buffer.wipe()
+            subject.typeIntoPinField("12345")
+            subject.setEvent(Event.OnPinConfirmUpdate)
+
+            val state = subject.viewState.value
+            assertFalse(state.pinState.isValid)
+            assertNull(state.pinState.supportingText)
+        }
+
+    @Test
+    fun `onDismissRequested from Confirm drops the mismatch message`() =
+        coroutineRule.runTest {
+            subject.setEvent(Event.OnContinueAction)
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.OnPinUpdate)
+            subject.setEvent(Event.OnContinueAction)
+            subject.typeIntoPinField("123455")
+            subject.setEvent(Event.OnPinConfirmUpdate)
+
+            subject.setEvent(Event.OnDismissRequested)
+
+            assertEquals(WalletPinStep.Set, subject.viewState.value.currentStep)
+            assertNull(subject.viewState.value.pinState.supportingText)
         }
 
     @Test
@@ -325,7 +377,6 @@ class WalletPinSetViewModelTest {
                             screen = DashboardScreens.Dashboard,
                             arguments = "",
                         ),
-                        inclusive = false,
                     ),
                     awaitItem()
                 )
@@ -358,7 +409,6 @@ class WalletPinSetViewModelTest {
                             screen = DashboardScreens.Dashboard,
                             arguments = "",
                         ),
-                        inclusive = false,
                     ),
                     awaitItem()
                 )
@@ -539,7 +589,7 @@ class WalletPinSetViewModelTest {
                 assertEquals(dashboardNavigation(), awaitItem())
 
                 dialog.onPrimaryButtonClick()
-                assertStartsAddDocumentAgain(awaitItem())
+                assertReadsTheCardAgain(awaitItem())
             }
         }
 
@@ -564,13 +614,13 @@ class WalletPinSetViewModelTest {
             assertEquals(R.string.pid_issuance_timeout_par_request_expired_sec_button, dialog.secondaryButtonTextRes)
             subject.effect.runFlowTest {
                 dialog.onPrimaryButtonClick()
-                assertStartsAddDocumentAgain(awaitItem())
+                assertReadsTheCardAgain(awaitItem())
             }
             verify(rwscaPinHandler).clearPinSession()
         }
 
     @Test
-    fun `When issuance is rate limited after the redirect, the dialog says when to retry`() =
+    fun `When issuance is rate limited after the redirect, the dialog counts down and offers to cancel`() =
         coroutineRule.runTest {
             whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
             whenever(wscaRegistrationInteractor.isAlreadyRegistered()).thenReturn(true)
@@ -583,24 +633,76 @@ class WalletPinSetViewModelTest {
             subject.setEvent(Event.OnWalletPinSet)
             coroutineRule.testScope.runCurrent()
 
-            issuanceEvents.emit(IssuanceEvent.Failed("ISSUANCE_FAILED", NetworkFailure.RateLimited(retryAt = Instant.parse("2026-10-24T10:05:00Z"))))
+            val retryAt = Clock.System.now() + 5.minutes
+            issuanceEvents.emit(IssuanceEvent.Failed("ISSUANCE_FAILED", NetworkFailure.RateLimited(retryAt = retryAt)))
 
             val dialog = assertNotNull(subject.viewState.value.errorDialog)
-            assertEquals(R.string.global_timeout_too_many_requests_title, dialog.titleRes)
-            assertEquals(null, dialog.secondaryButtonTextRes)
+            assertEquals(R.string.global_server_busy_title, dialog.titleRes)
+            assertEquals(retryAt, dialog.primaryButtonEnabledAt)
+            assertEquals(R.string.global_cancel_button, dialog.secondaryButtonTextRes)
+            subject.effect.runFlowTest {
+                dialog.onPrimaryButtonClick()
+                assertReadsTheCardAgain(awaitItem())
+                // "Cancel" must not start the eID read again, as "Try again" does.
+                dialog.onSecondaryButtonClick()
+                assertEquals(dashboardNavigation(), awaitItem())
+            }
         }
+
+    @Test
+    fun `When issuance is rate limited after the redirect without a retry time, retrying reads the card again`() =
+        coroutineRule.runTest {
+            failIssuanceAfterTheRedirect(
+                IssuanceEvent.Failed("ISSUANCE_FAILED", NetworkFailure.RateLimited(retryAt = null))
+            )
+
+            val dialog = assertNotNull(subject.viewState.value.errorDialog)
+            subject.effect.runFlowTest {
+                dialog.onPrimaryButtonClick()
+                assertReadsTheCardAgain(awaitItem())
+            }
+        }
+
+    @Test
+    fun `When issuance fails after the redirect, retrying without credential types goes to Dashboard`() =
+        coroutineRule.runTest {
+            credentialTypes = emptySet()
+            failIssuanceAfterTheRedirect(IssuanceEvent.Failed("ISSUANCE_FAILED"))
+
+            val dialog = assertNotNull(subject.viewState.value.errorDialog)
+            subject.effect.runFlowTest {
+                dialog.onPrimaryButtonClick()
+                assertEquals(dashboardNavigation(), awaitItem())
+            }
+        }
+
+    /** Sets the PIN, resumes the redirect and ends the issuance with [failure]. */
+    private suspend fun failIssuanceAfterTheRedirect(failure: IssuanceEvent.Failed) {
+        whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+        whenever(wscaRegistrationInteractor.isAlreadyRegistered()).thenReturn(true)
+        whenever(addDocumentInteractor.authorizationHandler).thenReturn(authorizationHandler)
+        whenever(authorizationHandler.resumeWithRedirectUri(fakeRedirectUrl)).thenReturn(
+            Result.success(AuthorizationResponse("code", "state"))
+        )
+        goToConfirmWithPin("123456")
+        subject.setEvent(Event.OnWalletPinSet)
+        coroutineRule.testScope.runCurrent()
+        issuanceEvents.tryEmit(failure)
+    }
 
     private fun dashboardNavigation() = Effect.Navigation.SwitchScreen(
         screenRoute = generateComposableNavigationLink(
             screen = DashboardScreens.Dashboard,
             arguments = "",
         ),
-        inclusive = false,
     )
 
-    private fun assertStartsAddDocumentAgain(effect: Effect) {
-        val route = (effect as Effect.Navigation.SwitchScreen).screenRoute
-        assertTrue(route, route.startsWith(IssuanceScreens.AddDocument.screenName))
+    /** The PID issuance restarts by reading the eID card again for the same credentials (WD-5474). */
+    private fun assertReadsTheCardAgain(effect: Effect) {
+        assertEquals(
+            Effect.Navigation.SwitchScreen(screenRoute = cardReaderIssuanceRoute(PID_CREDENTIAL_TYPES)),
+            effect,
+        )
     }
 
     /**

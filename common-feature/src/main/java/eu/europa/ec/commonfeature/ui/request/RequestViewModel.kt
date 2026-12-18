@@ -24,6 +24,8 @@ import eu.europa.ec.uilogic.serializer.UiSerializer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.sprind.wallet.businesslogic.model.UserPin
+import org.sprind.wallet.commonfeature.ui.relyingpartydetails.RelyingPartyDetails
+import org.sprind.wallet.corelogic.model.ProviderInfo
 import org.sprind.wallet.uilogic.component.CodeEntryBuffer
 import org.sprind.wallet.uilogic.component.CodeEntryState
 import org.sprind.wallet.uilogic.component.CodeLength
@@ -45,6 +47,8 @@ data class State(
     val currentStep: RequestScreenStep = RequestScreenStep.Initial,
     val pinState: CodeEntryState = CodeEntryState(CodeEntryBuffer(CodeLength.WALLET_PIN)),
     val isLoading: Boolean = true,
+    /** Replaces the step's default loading text when set. */
+    val loadingText: String? = null,
     val headerConfig: ContentHeaderConfig,
     val error: ContentErrorConfig? = null,
     val errorDialog: GenericErrorDialogConfig? = null,
@@ -63,6 +67,8 @@ data class State(
     val supportUrl: String? = null,
     /** The relying party's website, to restart a presentation there. */
     val serviceProviderUrl: String? = null,
+    /** The relying party as its validated certificate describes it, for its service details (WD-5511). */
+    val relyingParty: ProviderInfo? = null,
     /** Page (report issue, support or service provider) the user is asked to confirm before leaving the app. */
     val pendingRedirectUrl: String? = null,
     val shouldDisplayConfirmCancelDialog: Boolean = false,
@@ -107,6 +113,9 @@ sealed class Event : ViewEvent {
     data object IdDeletionDialogDismissed : Event()
     data object DeletePidDocumentsRequested : Event()
     data object TemporaryPinBlockedBottomSheetButtonPressed : Event()
+
+    /** The relying party row on the request's opening screen, which leads to its service details. */
+    data object RelyingPartyDetailsClicked : Event()
 }
 
 sealed class Effect : ViewSideEffect {
@@ -122,6 +131,9 @@ sealed class Effect : ViewSideEffect {
             val link: Uri,
             val routeToPop: String?,
         ) : Navigation()
+
+        /** The relying party's service details (WD-5511). */
+        data class OpenRelyingPartyDetails(val details: RelyingPartyDetails) : Navigation()
     }
 
     data object ShowBottomSheet : Effect()
@@ -142,6 +154,13 @@ data class RequestBottomSheetContent(
     val buttonText: String? = null,
     val onButtonClick: (() -> Unit) = { },
 )
+
+/**
+ * The relying party's name as the request screen shows it, falling back to a generic name. Shared
+ * by the screen and its service details, whose title must match the row it was opened from.
+ */
+inline fun String?.orDefaultRelyingPartyName(getString: (Int) -> String): String =
+    this?.takeIf { it.isNotBlank() } ?: getString(R.string.generic_default_relying_party_name)
 
 abstract class RequestViewModel(
     protected open val resourceProvider: ResourceProvider,
@@ -229,7 +248,7 @@ abstract class RequestViewModel(
         }
     }
 
-    private fun moveToStep(step: RequestScreenStep) {
+    protected fun moveToStep(step: RequestScreenStep) {
         setState {
             copy(
                 currentStep = step,
@@ -248,7 +267,7 @@ abstract class RequestViewModel(
 
     abstract fun getHeaderForStep(step: RequestScreenStep): ContentHeaderConfig
 
-    fun getContinueActionForStep(step: RequestScreenStep): () -> Unit {
+    open fun getContinueActionForStep(step: RequestScreenStep): () -> Unit {
         return when (step) {
             RequestScreenStep.CredentialPreview -> {
                 {
@@ -409,7 +428,24 @@ abstract class RequestViewModel(
             Event.TemporaryPinBlockedBottomSheetButtonPressed -> {
                 showBottomSheet(getBottomSheetContentForStep(viewState.value.currentStep))
             }
+
+            Event.RelyingPartyDetailsClicked -> showRelyingPartyDetails()
         }
+    }
+
+    /**
+     * The relying party's service details: titled with the name the request screen shows, the rows
+     * from its validated certificate when there is one, and the request screen's own report link,
+     * so it survives a certificate that names no one (no [State.relyingParty]).
+     */
+    private fun showRelyingPartyDetails() {
+        val state = viewState.value
+        val details = RelyingPartyDetails.of(
+            title = state.verifierName.orDefaultRelyingPartyName(resourceProvider::getString),
+            provider = state.relyingParty,
+            reportUri = state.reportUrl,
+        )
+        setEffect { Effect.Navigation.OpenRelyingPartyDetails(details) }
     }
 
     private fun updateUserIdentificationItem(id: String) {

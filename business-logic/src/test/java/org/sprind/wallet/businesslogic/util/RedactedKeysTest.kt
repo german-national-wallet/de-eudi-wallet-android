@@ -73,6 +73,27 @@ class RedactedKeysTest {
     }
 
     @Test
+    fun `the WPB revocation code is hidden on every flavor`() {
+        // Anyone holding it can revoke the wallet; the register response carries it.
+        assertTrue(RedactedKeys.isSecret("wpb_wi_revocation_code"))
+    }
+
+    @Test
+    fun `the WPB encryption public key is shown in exported reports`() {
+        assertFalse(RedactedKeys.isRedactedForExport("wi_wpb_enc_pubk"))
+    }
+
+    @Test
+    fun `the WI ephemeral RWSCA encryption public key is shown in exported reports`() {
+        assertFalse(RedactedKeys.isRedactedForExport("wi_rwsca_enc_pubk"))
+    }
+
+    @Test
+    fun `the RWSCA metadata encryption public key is shown in exported reports`() {
+        assertFalse(RedactedKeys.isRedactedForExport("rwsca_wi_enc_pubk"))
+    }
+
+    @Test
     fun `no secret is on the allowlist`() {
         assertEquals(emptySet(), RedactedKeys.SECRET_KEYS intersect RedactedKeys.ALLOWED_KEYS)
     }

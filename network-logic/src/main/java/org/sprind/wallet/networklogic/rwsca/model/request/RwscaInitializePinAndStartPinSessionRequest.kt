@@ -21,4 +21,6 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class RwscaInitializePinAndStartPinSessionRequest(
     val wi_rwsca_pin_pubk: String,
+    /** Standard Base64 of the DER SubjectPublicKeyInfo the RWSCA encrypts the PIN session token to. */
+    val wi_rwsca_enc_pubk: String,
 )

@@ -26,4 +26,5 @@ fun IssuerInfo.withProvider(provider: ProviderInfo): IssuerInfo = copy(
     identifier = provider.identifier.orEmpty(),
     country = provider.country.orEmpty(),
     supportUri = provider.supportUri.orEmpty(),
+    supervisoryAuthorityUri = provider.supervisoryAuthorityUri,
 )

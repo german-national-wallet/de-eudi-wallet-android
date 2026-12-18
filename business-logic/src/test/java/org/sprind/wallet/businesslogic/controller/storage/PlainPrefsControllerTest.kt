@@ -87,6 +87,27 @@ class PlainPrefsControllerTest {
     }
 
     @Test
+    fun `missing string returns null`() {
+        assertNull(subject.getString("missing"))
+    }
+
+    @Test
+    fun `setStringSync round-trips and overwrites`() {
+        subject.setStringSync("trace", "trace-1")
+        assertEquals("trace-1", subject.getString("trace"))
+
+        subject.setStringSync("trace", "trace-2")
+        assertEquals("trace-2", subject.getString("trace"))
+    }
+
+    @Test
+    fun `setStringSync is visible to a fresh instance on the same file`() {
+        subject.setStringSync("trace", "trace-1")
+
+        assertEquals("trace-1", PlainPrefsControllerImpl(context).getString("trace"))
+    }
+
+    @Test
     fun `values are kept apart from the encrypted preferences file`() {
         subject.setBool("flag", true)
 

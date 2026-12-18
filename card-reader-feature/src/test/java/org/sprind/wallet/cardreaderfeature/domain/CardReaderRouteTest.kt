@@ -43,6 +43,19 @@ class CardReaderRouteTest {
     }
 
     @Test
+    fun `only the routes that cannot be gone back from hide the back arrow`() {
+        assertEquals(
+            listOf(
+                CardReaderRoute.ENTER_CAN_SUCCESS,
+                CardReaderRoute.LAST_TRY_PIN,
+                CardReaderRoute.EID_BLOCKED,
+                CardReaderRoute.ISSUANCE_CONSENT,
+            ),
+            CardReaderRoute.entries.filterNot { it.showsBackAction },
+        )
+    }
+
+    @Test
     fun `the steps overview sits between the card pin question and the consent`() {
         val definition = CardReaderFlowDefinition.forType(CardReaderFlowType.ISSUANCE)
         val navigator = CardReaderFlowNavigator(definition)
@@ -107,6 +120,14 @@ class CardReaderRouteTest {
                 CardReaderRoute.NO_PIN_LETTER_INFO,
             )
         ))
+        // The warnings around the last PIN entry go without the header, as their designs do.
+        assertTrue(withoutStep.containsAll(
+            listOf(
+                CardReaderRoute.ENTER_CAN_SUCCESS,
+                CardReaderRoute.LAST_TRY_PIN,
+                CardReaderRoute.EID_BLOCKED,
+            )
+        ))
         // The card PIN journey walks its own steps, so it stays out until its design lands.
         assertTrue(withoutStep.contains(CardReaderRoute.ENTER_TRANSPORT_PIN))
     }
@@ -121,7 +142,8 @@ class CardReaderRouteTest {
                 CardReaderRoute.NO_PIN_LETTER_INFO,
                 CardReaderRoute.CONSENT,
                 CardReaderRoute.NFC_ACTIVATION,
-                CardReaderRoute.ENTER_PUK,
+                CardReaderRoute.LAST_TRY_PIN,
+                CardReaderRoute.EID_BLOCKED,
                 CardReaderRoute.COMPLETED,
             ),
             CardReaderRoute.entries.filterNot { it.showsToolbarHelpAction },

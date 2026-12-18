@@ -27,6 +27,9 @@ internal class EnvironmentConfigImpl(override val logConfig: LogConfig) :
     override val serverHostURL: String
         get() = "https://production.wallet-backend.example.invalid"
 
+    override val responseSigningCrlUrl: String
+        get() = "http://production.mdvm-crl.example.invalid/crl/ca_wp_nw_01.crl"
+
     override val pidIssuerSpec
         get() = PidIssuerSpec.PRODUCTION
 

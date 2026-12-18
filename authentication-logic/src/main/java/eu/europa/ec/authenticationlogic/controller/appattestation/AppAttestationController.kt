@@ -15,6 +15,7 @@ import org.sprind.wallet.authenticationlogic.provider.WalletRevocationConfirmer
 import org.sprind.wallet.businesslogic.extensions.runSuspendCatching
 import org.sprind.wallet.networklogic.common.NetworkFailure
 import org.sprind.wallet.networklogic.common.model.ApiResult
+import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorType
 import java.security.PrivateKey
 
 
@@ -22,11 +23,16 @@ sealed class WalletAttestationGenerationResult {
     data class Success(val walletInstanceAttestationSpec: WalletInstanceAttestationSpec) :
         WalletAttestationGenerationResult()
 
-    /** @property networkFailure Set when a request failed in transit (see [NetworkFailure]). */
+    /**
+     * @property networkFailure Set when a request failed in transit (see [NetworkFailure]).
+     * @property mdvmErrorType Set when the MDVM registration or renewal failed, not the wallet
+     *   backend, so that [MdvmErrorType.category] is never read on a wallet backend code.
+     */
     data class Failure(
         val errorCode: String,
         val traceId: String?,
         val networkFailure: NetworkFailure? = null,
+        val mdvmErrorType: MdvmErrorType? = null,
     ) : WalletAttestationGenerationResult()
 }
 
@@ -92,6 +98,7 @@ class AppAttestationControllerImpl(
                                         errorCode = mdvmAuthContextResult.error.code,
                                         traceId = mdvmAuthContextResult.error.traceId,
                                         networkFailure = mdvmAuthContextResult.error.networkFailure,
+                                        mdvmErrorType = mdvmAuthContextResult.error.type,
                                     )
                                 )
                             }
@@ -199,6 +206,7 @@ class AppAttestationControllerImpl(
                                             errorCode = mdvmAuthContextResult.error.code,
                                             traceId = mdvmAuthContextResult.error.traceId,
                                             networkFailure = mdvmAuthContextResult.error.networkFailure,
+                                            mdvmErrorType = mdvmAuthContextResult.error.type,
                                         )
                                     )
                                     return@collect

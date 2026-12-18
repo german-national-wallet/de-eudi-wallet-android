@@ -16,6 +16,8 @@
 
 package eu.europa.ec.corelogic.controller
 
+import android.net.Uri
+import androidx.core.net.toUri
 import eu.europa.ec.businesslogic.controller.log.LogController
 import eu.europa.ec.corelogic.model.DisclosedDocumentDomain
 import eu.europa.ec.eudi.iso18013.transfer.TransferEvent
@@ -36,15 +38,22 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import junit.framework.TestCase.assertEquals
+import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonArray
 import org.junit.After
@@ -53,12 +62,15 @@ import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.after
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.timeout
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.multipaz.cbor.Tstr
@@ -85,8 +97,10 @@ import org.sprind.wallet.corelogic.activity.ActivityLogRepository
 import org.sprind.wallet.corelogic.activity.ActivityRejection
 import org.sprind.wallet.corelogic.activity.ActivityResult
 import org.sprind.wallet.corelogic.activity.ActivityType
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.sprind.wallet.corelogic.model.RelyingPartyRegistrationStatus
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
+import org.sprind.wallet.corelogic.presentationerror.VerifierRejectedException
 import java.net.SocketTimeoutException
 import java.net.URI
 
@@ -142,9 +156,12 @@ class WalletCorePresentationControllerTest {
             logController = logController,
             telemetry = telemetry,
             activityLog = activityLog,
+            reissuanceTracker = reissuanceTracker,
             dispatcher = coroutineRule.testDispatcher,
         )
     }
+
+    private val reissuanceTracker = ReissuanceTracker()
 
     @Before
     fun before() {
@@ -362,6 +379,34 @@ class WalletCorePresentationControllerTest {
         }
 
     @Test
+    fun `a verifier that rejects the refusal without a redirect is reported as a failure without waiting for the timeout`() =
+        // Core reports this as TransferEvent.Rejected; nothing else will complete the wait.
+        coroutineRule.runTest {
+            remotePresentation()
+            answerRejectionWith(TransferEvent.Rejected(null))
+
+            val result = subject.rejectPresentation()
+
+            assertEquals(
+                RejectPresentationPartialState.Failure(error = VerifierRejectedException.MESSAGE),
+                result,
+            )
+        }
+
+    @Test
+    fun `a verifier that rejects the refusal but asks for a redirect has it reported back`() =
+        // The answer to a refusal changes nothing for the user, who has declined either way.
+        coroutineRule.runTest {
+            remotePresentation()
+            val redirect = URI.create("https://verifier.example.com/expired")
+            answerRejectionWith(TransferEvent.Rejected(redirect))
+
+            val result = subject.rejectPresentation()
+
+            assertEquals(RejectPresentationPartialState.Redirect(redirect), result)
+        }
+
+    @Test
     fun `a verifier that never answers the refusal does not hold the caller`() =
         // The user has already declined and nothing was disclosed, so an unreachable verifier must
         // not keep them on the screen waiting for it.
@@ -515,7 +560,7 @@ class WalletCorePresentationControllerTest {
             val outcome = async { subject.mappedCallbackStateFlow().first() }
             yield()
             registeredListener.await().onTransferEvent(
-                TransferEvent.Error(IllegalStateException("Verifier rejected the response"))
+                TransferEvent.Rejected(null)
             )
             outcome.await()
 
@@ -580,6 +625,58 @@ class WalletCorePresentationControllerTest {
         verify(activityLog).recordFrom(captor.capture())
         return captor.firstValue()
     }
+
+    @Test
+    fun `a remote request is fetched only once a running re-issuance is done`() =
+        coroutineRule.runTest {
+            remotePresentation()
+            val reissuance = reissuanceTracker.begin()
+
+            val collector = launch { subject.events.collect { } }
+            // events runs on a real thread the test scheduler cannot advance.
+            withContext(Dispatchers.Default) {
+                withTimeout(5.seconds) { reissuanceTracker.waiters.first { it > 0 } }
+            }
+            // The listener goes on right before the request is fetched.
+            assertFalse(registeredListener.isCompleted)
+
+            reissuanceTracker.end(reissuance)
+            registeredListener.await()
+            collector.cancel()
+        }
+
+    @Test
+    fun `a replaced presentation stopping late leaves the newer one's remote session running`() =
+        coroutineRule.runTest {
+            mockkStatic(Uri::class)
+            every { any<String>().toUri() } returns mockk()
+            remotePresentation()
+            val newer = WalletCorePresentationControllerImpl(
+                eudiWallet = eudiWallet,
+                resourceProvider = resourceProvider,
+                logController = logController,
+                telemetry = telemetry,
+                activityLog = activityLog,
+                reissuanceTracker = reissuanceTracker,
+                dispatcher = coroutineRule.testDispatcher,
+            ).apply {
+                setConfig(PresentationControllerConfig.OpenId4VP(uri = "openid4vp://newer", initiator = "route"))
+            }
+
+            val olderCollector = launch { subject.events.collect { } }
+            verify(eudiWallet, timeout(5_000).times(1)).startRemotePresentation(anyOrNull(), anyOrNull())
+            val newerCollector = launch { newer.events.collect { } }
+            verify(eudiWallet, timeout(5_000).times(2)).startRemotePresentation(anyOrNull(), anyOrNull())
+
+            subject.stopPresentation()
+            verify(eudiWallet, after(500).never()).stopRemotePresentation()
+
+            newer.stopPresentation()
+            verify(eudiWallet, timeout(5_000).times(1)).stopRemotePresentation()
+            olderCollector.cancel()
+            newerCollector.cancel()
+            unmockkStatic(Uri::class)
+        }
 
     @Test
     fun `TransferEvent Error is mapped to a typed PresentationError`() =

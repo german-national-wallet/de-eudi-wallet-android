@@ -21,6 +21,8 @@ import eu.europa.ec.commonfeature.interactor.RwscaPinHandler
 import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolder
 import org.sprind.wallet.businesslogic.model.UserPin
 import org.sprind.wallet.networklogic.common.model.ApiResult
+import kotlin.time.Clock
+import kotlin.time.Duration
 
 class RwscaPinHandlerImpl(
     private val rwscaInteractor: RwscaInteractor,
@@ -41,5 +43,10 @@ class RwscaPinHandlerImpl(
 
     override fun clearPinSession() {
         rwscaPinSessionHolder.clear()
+    }
+
+    override fun hasPinSessionValidFor(duration: Duration): Boolean {
+        val session = rwscaPinSessionHolder.get() ?: return false
+        return runCatching { session.expiry > Clock.System.now() + duration }.getOrDefault(false)
     }
 }

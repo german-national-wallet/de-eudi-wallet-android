@@ -2,6 +2,7 @@ package eu.europa.ec.commonfeature.interactor
 
 import org.sprind.wallet.authenticationlogic.model.RwscaError
 import org.sprind.wallet.businesslogic.model.UserPin
+import kotlin.time.Duration
 
 /**
  * The result of a call to [RwscaPinHandler.startPinSession].
@@ -22,4 +23,7 @@ interface RwscaPinHandler {
 
     /** Clears any state held from the current PIN session. */
     fun clearPinSession()
+
+    /** Whether a PIN session is held that stays valid for at least [duration]. */
+    fun hasPinSessionValidFor(duration: Duration): Boolean
 }

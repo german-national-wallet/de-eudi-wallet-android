@@ -17,6 +17,7 @@
 package org.sprind.wallet.cardreaderfeature.ui.document.read
 
 import android.net.Uri
+import androidx.core.net.toUri
 import android.nfc.Tag
 import com.governikus.ausweisapp.sdkwrapper.card.core.AccessRight
 import org.sprind.wallet.analyticslogic.controller.Telemetry
@@ -40,6 +41,7 @@ import eu.europa.ec.corelogic.interactor.walletattestation.WalletAttestationInte
 import eu.europa.ec.corelogic.interactor.walletattestation.WalletAttestationResult
 import eu.europa.ec.eudi.openid4vci.CredentialConfigurationIdentifier
 import eu.europa.ec.resourceslogic.R
+import eu.europa.ec.uilogic.navigation.DashboardScreens
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import eu.europa.ec.testlogic.base.TestApplication
 import eu.europa.ec.testlogic.extension.runFlowTest
@@ -98,11 +100,14 @@ import kotlin.test.DefaultAsserter.assertTrue
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import org.sprind.wallet.networklogic.common.NetworkFailure
-import kotlin.time.Instant
+import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorType
 
 /**
  * Runs the screen on the real [EidEngineImpl], over a [FakeEidSdkPort] the tests play the SDK's
@@ -799,6 +804,56 @@ class ReadCardViewModelTest {
     }
 
     @Test
+    fun `when back from the CAN scan prompt, then stays on an empty CAN entry`() = runTest {
+        viewModel.setEvent(Event.OnEnterCanButtonPress)
+        viewModel.typeIntoCodeField("123456")
+        viewModel.setEvent(Event.OnCanUpdate)
+
+        viewModel.setEvent(Event.Pop)
+        // What the field reports as it is created on the entry screen.
+        viewModel.setEvent(Event.OnCanUpdate)
+
+        assertEquals(CardReaderRoute.ENTER_CAN, viewModel.viewState.value.currentRoute)
+        assertEquals(0, viewModel.viewState.value.pinState.buffer.length)
+    }
+
+    @Test
+    fun `when back from the transport PIN scan prompt, then stays on an empty transport PIN entry`() = runTest {
+        viewModel.setEvent(Event.StartTransportPin)
+        viewModel.typeIntoCodeField("12345")
+        viewModel.setEvent(Event.OnTransportPinUpdate)
+
+        viewModel.setEvent(Event.Pop)
+        viewModel.setEvent(Event.OnTransportPinUpdate)
+
+        assertEquals(CardReaderRoute.ENTER_TRANSPORT_PIN, viewModel.viewState.value.currentRoute)
+        assertEquals(0, viewModel.viewState.value.pinState.buffer.length)
+    }
+
+    @Test
+    fun `when back from the CAN asked during a PIN change, then walks back through the CAN detour`() = runTest {
+        viewModel.setEvent(Event.StartTransportPin)
+        listOf(2, 1).forEach { retryCounter ->
+            viewModel.typeIntoCodeField("12345")
+            viewModel.setEvent(Event.OnTransportPinUpdate)
+            sdkSends(pin(retryCounter = retryCounter, isInputRejected = true))
+        }
+        viewModel.typeIntoCodeField("12345")
+        viewModel.setEvent(Event.OnTransportPinUpdate)
+        sdkSends(can())
+        viewModel.setEvent(Event.OnEnterCanButtonPress)
+        viewModel.typeIntoCodeField("123456")
+        viewModel.setEvent(Event.OnCanUpdate)
+
+        viewModel.setEvent(Event.Pop)
+        assertEquals(CardReaderRoute.ENTER_CAN, viewModel.viewState.value.currentRoute)
+
+        viewModel.setEvent(Event.Pop)
+        assertEquals(CardReaderRoute.PIN_BLOCKED_ERROR, viewModel.viewState.value.currentRoute)
+        assertEquals(CardReaderFlowType.CHANGE_PIN, viewModel.viewState.value.activeFlowType)
+    }
+
+    @Test
     fun `when OnCanUpdate with less than 6 digits, just update pin state`() {
         viewModel.typeIntoCodeField("12345")
         viewModel.setEvent(Event.OnCanUpdate)
@@ -973,7 +1028,7 @@ class ReadCardViewModelTest {
     }
 
     @Test
-    fun `when the transport PIN is wrong twice and the CAN is taken, then the transport PIN is asked for again`() =
+    fun `when the transport PIN is wrong twice and the CAN is taken, then the last try warning comes before the transport PIN`() =
         runTest {
             whenever(resourceProvider.getString(R.string.pid_issuance_puk_entry_warning_wrong_puk_1))
                 .thenReturn("lastAttempt")
@@ -1001,10 +1056,31 @@ class ReadCardViewModelTest {
 
             with(viewModel.viewState.value) {
                 assertEquals(CardReaderFlowType.CHANGE_PIN, activeFlowType)
+                assertEquals(CardReaderRoute.LAST_TRY_PIN, currentRoute)
+                assertNull(scanStatus)
+                assertFalse(isLoading)
+            }
+
+            // A repeat of the request already acted on leaves the warning where it is.
+            sdkSends(pin(retryCounter = 1))
+            assertEquals(CardReaderRoute.LAST_TRY_PIN, viewModel.viewState.value.currentRoute)
+
+            viewModel.setEvent(Event.OnEnterLastTryPinClick)
+
+            with(viewModel.viewState.value) {
+                assertEquals(CardReaderFlowType.CHANGE_PIN, activeFlowType)
                 assertEquals(CardReaderRoute.ENTER_TRANSPORT_PIN, currentRoute)
                 assertEquals(CodeLength.TRANSPORT_PIN, pinState.buffer.capacity)
-                assertEquals("lastAttempt", pinState.supportingText)
+                // The warning screen already said it, so the entry does not repeat it.
+                assertNull(pinState.supportingText)
             }
+
+            viewModel.typeIntoCodeField("54321")
+            viewModel.setEvent(Event.OnTransportPinUpdate)
+            viewModel.setEvent(Event.OnStartScanningClick)
+            sdkSends(CARD_RECOGNISED)
+
+            assertEquals(1, sent("SET_PIN 54321"))
             assertEquals(0, sent("ACCEPT"))
         }
 
@@ -1141,7 +1217,7 @@ class ReadCardViewModelTest {
 
         assertEquals(expectedUri, viewModel.viewState.value.pendingRedirect)
 
-        viewModel.setEvent(Event.CitizenOfficeRedirectConfirmed)
+        viewModel.setEvent(Event.RedirectConfirmed)
 
         assertNull(viewModel.viewState.value.pendingRedirect)
         viewModel.effect.runFlowTest {
@@ -1162,7 +1238,7 @@ class ReadCardViewModelTest {
         viewModel.setEvent(Event.OnNoCardButtonClick)
         viewModel.setEvent(Event.OnSearchCitizenOfficeButtonClick(Locale.ENGLISH))
 
-        viewModel.setEvent(Event.CitizenOfficeRedirectDismissed)
+        viewModel.setEvent(Event.RedirectDismissed)
 
         assertNull(viewModel.viewState.value.pendingRedirect)
         assertEquals(CardReaderRoute.NO_CARD_INFO, viewModel.viewState.value.currentRoute)
@@ -1191,6 +1267,9 @@ class ReadCardViewModelTest {
 
         assertEquals(CardReaderRoute.ONBOARDING_CARD, viewModel.viewState.value.currentRoute)
     }
+
+    private val ausweisAppUri: Uri =
+        "https://play.google.com/store/apps/details?id=com.governikus.ausweisapp2".toUri()
 
     private fun citizenOfficeUri(language: String): Uri = Uri.Builder()
         .scheme("https")
@@ -1281,6 +1360,58 @@ class ReadCardViewModelTest {
             assertEquals(R.string.pid_issuance_wb_auth_verification_failed_paragraph, viewModel.viewState.value.errorDialog?.bodyTextRes)
             assertEquals(R.string.pid_issuance_wb_auth_verification_failed_prim_button, viewModel.viewState.value.errorDialog?.primaryButtonTextRes)
         }
+
+    @Test
+    fun `when the MDVM renewal fails with an expired challenge, then the generic error sheet shows its copy`() =
+        coroutineRule.runTest {
+            assertTransientMdvmErrorSheet(
+                MdvmErrorType.CHALLENGE_EXPIRED,
+                R.string.app_onboarding_challenge_expired_prim_button,
+            )
+        }
+
+    @Test
+    fun `when the MDVM renewal fails with an unavailable database, then the generic error sheet shows its copy`() =
+        coroutineRule.runTest {
+            assertTransientMdvmErrorSheet(
+                MdvmErrorType.DB_UNAVAILABLE,
+                R.string.app_onboarding_db_unavailable_prim_button,
+            )
+        }
+
+    @Test
+    fun `when the MDVM renewal fails with an unavailable HSM, then the generic error sheet shows its copy`() =
+        coroutineRule.runTest {
+            assertTransientMdvmErrorSheet(
+                MdvmErrorType.HSM_UNAVAILABLE,
+                R.string.app_onboarding_hsm_unavailable_prim_button,
+            )
+        }
+
+    private suspend fun assertTransientMdvmErrorSheet(type: MdvmErrorType, primaryButtonTextRes: Int) {
+        whenever(walletAttestationInteractor.generateAttestation()).thenReturn(
+            flowOf(WalletAttestationResult.Failure(type.code, "traceId", mdvmErrorType = type))
+        )
+
+        viewModel.setEvent(Event.Init)
+
+        val dialog = assertNotNull(viewModel.viewState.value.errorDialog)
+        assertEquals(R.string.global_error_title, dialog.titleRes)
+        assertEquals(R.string.global_error_paragraph, dialog.bodyTextRes)
+        assertEquals(primaryButtonTextRes, dialog.primaryButtonTextRes)
+        assertEquals(type.code, dialog.errorCode)
+        assertEquals("traceId", dialog.traceId)
+        assertFalse(dialog.dismissable)
+        assertNull(viewModel.viewState.value.hsmDelay)
+
+        viewModel.effect.runFlowTest {
+            dialog.onPrimaryButtonClick()
+            val effect = assertIs<Effect.Navigation.Pop>(awaitItem())
+            assertTrue(effect.screenRoute.startsWith(DashboardScreens.Dashboard.screenRoute))
+        }
+        assertNull(viewModel.viewState.value.errorDialog)
+    }
+
     @Test
     fun `when issuance Completed event emitted, then viewModel resets to initial state`() = runTest {
         viewModel.setEvent(Event.Init)
@@ -1365,17 +1496,18 @@ class ReadCardViewModelTest {
         }
 
     @Test
-    fun `when issuance is rate limited before the eID step, the dialog only leaves the step`() =
+    fun `when issuance is rate limited before the eID step, cancel only leaves the step`() =
         coroutineRule.runTest {
             viewModel.setEvent(Event.Init)
 
             issuanceEventsFlow.emit(
-                IssuanceEvent.Failed("ISSUANCE_FAILED", NetworkFailure.RateLimited(retryAt = Instant.parse("2026-10-24T10:05:00Z")))
+                IssuanceEvent.Failed("ISSUANCE_FAILED", NetworkFailure.RateLimited(retryAt = Clock.System.now() + 5.minutes))
             )
 
             val dialog = assertNotNull(viewModel.viewState.value.errorDialog)
-            assertEquals(R.string.global_timeout_too_many_requests_title, dialog.titleRes)
-            dialog.onPrimaryButtonClick()
+            assertEquals(R.string.global_server_busy_title, dialog.titleRes)
+            assertEquals(R.string.global_cancel_button, dialog.secondaryButtonTextRes)
+            dialog.onSecondaryButtonClick()
 
             assertNull(viewModel.viewState.value.errorDialog)
             verify(walletAttestationInteractor, times(1)).generateAttestation()
@@ -1612,13 +1744,13 @@ class ReadCardViewModelTest {
     //endregion
 
     @Test
-    fun `when the attestation is rate limited, retry later leaves the step`() = coroutineRule.runTest {
+    fun `when the attestation is rate limited, cancel leaves the step`() = coroutineRule.runTest {
         whenever(walletAttestationInteractor.generateAttestation()).thenReturn(
             flowOf(
                 WalletAttestationResult.Failure(
                     "TOO_MANY_REQUESTS",
                     "trace",
-                    NetworkFailure.RateLimited(retryAt = Instant.parse("2026-10-24T10:05:00Z")),
+                    NetworkFailure.RateLimited(retryAt = Clock.System.now() + 5.minutes),
                 )
             )
         )
@@ -1626,14 +1758,34 @@ class ReadCardViewModelTest {
         viewModel.setEvent(Event.Init)
 
         val dialog = assertNotNull(viewModel.viewState.value.errorDialog)
-        assertEquals(R.string.global_timeout_too_many_requests_title, dialog.titleRes)
+        assertEquals(R.string.global_server_busy_title, dialog.titleRes)
 
         viewModel.effect.runFlowTest {
-            dialog.onPrimaryButtonClick()
+            dialog.onSecondaryButtonClick()
             assertTrue(awaitItem() is Effect.Navigation.Pop)
         }
         assertNull(viewModel.viewState.value.errorDialog)
         verify(walletAttestationInteractor, times(1)).generateAttestation()
+    }
+
+    @Test
+    fun `when the attestation is rate limited, try again retries once the wait is over`() = coroutineRule.runTest {
+        whenever(walletAttestationInteractor.generateAttestation()).thenReturn(
+            flowOf(
+                WalletAttestationResult.Failure(
+                    "TOO_MANY_REQUESTS",
+                    "trace",
+                    NetworkFailure.RateLimited(retryAt = Clock.System.now() + 5.minutes),
+                )
+            )
+        )
+
+        viewModel.setEvent(Event.Init)
+
+        val dialog = assertNotNull(viewModel.viewState.value.errorDialog)
+        dialog.onPrimaryButtonClick()
+
+        verify(walletAttestationInteractor, times(2)).generateAttestation()
     }
 
     @Test
@@ -1859,24 +2011,6 @@ class ReadCardViewModelTest {
             // first, and the scan view is gone so the consent's own actions can be reached.
             assertEquals(CardReaderRoute.ISSUANCE_CONSENT, viewModel.viewState.value.currentRoute)
             assertEquals(null, viewModel.viewState.value.scanStatus)
-        }
-
-    @Test
-    fun `given no pid in the wallet, when the consent is reached, then it lists no attributes`() =
-        runTest {
-            whenever(walletCoreDocumentsController.getMainPidDocument()).thenReturn(null)
-
-            viewModel.setEvent(Event.Init)
-            coroutineRule.testScope.testScheduler.runCurrent()
-            viewModel.goToNfcPromptForEidPin()
-            viewModel.setEvent(Event.OnStartScanningClick)
-            sdkSends(SdkSignal.AuthSucceeded(redirectUrl = "https://redirect"))
-            viewModel.setEvent(Event.OnScanContinueClick)
-            coroutineRule.testScope.testScheduler.runCurrent()
-
-            // Nothing to read yet is a quiet empty sheet, not a crash and not a half-filled row.
-            assertEquals(CardReaderRoute.ISSUANCE_CONSENT, viewModel.viewState.value.currentRoute)
-            assertTrue(viewModel.viewState.value.issuedCredentialAttributes.isEmpty())
         }
 
     @Test
@@ -2290,13 +2424,146 @@ class ReadCardViewModelTest {
         }
 
     @Test
-    fun `when the card asks for the PUK, then the flow ends with an error`() = runTest {
+    fun `when the card asks for the PUK, then the blocked screen points to the AusweisApp`() = runTest {
         startIssuance()
+        viewModel.goToNfcPromptForEidPin()
+        viewModel.setEvent(Event.OnStartScanningClick)
 
         sdkSends(SdkSignal.EnterPuk(card(retryCounter = 0)))
 
-        assertEquals("EID_PIN_BLOCKED", viewModel.viewState.value.errorDialog?.errorCode)
+        with(viewModel.viewState.value) {
+            assertEquals(CardReaderRoute.EID_BLOCKED, currentRoute)
+            assertNull(errorDialog)
+            assertNull(scanStatus)
+            assertFalse(isLoading)
+            assertEquals(0, pinState.buffer.length)
+        }
+        // The PUK is entered in the AusweisApp, so the workflow waiting on it ends, and with it the
+        // issuance: nothing resumes it.
+        assertEquals(1, sent("CANCEL"))
+        assertEquals(0, sentStartingWith("SET_PUK"))
+        verify(addDocumentInteractor, times(1)).cancelIssuance()
     }
+
+    @Test
+    fun `when the AusweisApp is opened from the blocked screen, then names the destination before leaving`() =
+        runTest {
+            startIssuance()
+            sdkSends(SdkSignal.EnterPuk(card(retryCounter = 0)))
+
+            viewModel.setEvent(Event.OnOpenAusweisAppClick)
+
+            assertEquals(ausweisAppUri, viewModel.viewState.value.pendingRedirect)
+
+            viewModel.setEvent(Event.RedirectConfirmed)
+
+            assertNull(viewModel.viewState.value.pendingRedirect)
+            viewModel.effect.runFlowTest {
+                var effect = awaitItem()
+                while (effect !is Effect.Navigation.OpenLink) effect = awaitItem()
+                assertEquals(Effect.Navigation.OpenLink(ausweisAppUri), effect)
+            }
+        }
+
+    @Test
+    fun `when the flow is started again from the blocked screen, then it starts from the first question with a fresh authentication`() =
+        runTest {
+            startIssuance()
+            viewModel.setEvent(Event.AcceptRightsAndEnterPin)
+            sdkSends(ACCESS_RIGHTS)
+            sdkSends(SdkSignal.EnterPuk(card(retryCounter = 0)))
+            // The SDK ends the workflow it was told to cancel.
+            sdkSends(SdkSignal.AuthFailed("User_Cancelled"))
+
+            // A double tap starts the flow over once.
+            viewModel.setEvent(Event.OnRestartAfterPinBlockedClick)
+            viewModel.setEvent(Event.OnRestartAfterPinBlockedClick)
+            runCurrent()
+            sdkSends(ACCESS_RIGHTS)
+
+            with(viewModel.viewState.value) {
+                assertEquals(CardReaderRoute.ONBOARDING_CARD, currentRoute)
+                assertEquals(CardReaderFlowType.ISSUANCE, activeFlowType)
+                assertFalse(isLoading)
+            }
+            verify(addDocumentInteractor, times(1)).cancelIssuance()
+            assertEquals(2, sent("RUN_AUTH"))
+            // Starting over asks for the consent again rather than reusing the one given before.
+            assertEquals(1, sent("ACCEPT"))
+        }
+
+    @Test
+    fun `when the flow is started again from the blocked screen of a PIN change, then the issuance starts from the first question`() =
+        runTest {
+            startTransportPinFlowDuringAuthentication()
+            sdkSends(SdkSignal.EnterPuk(card(retryCounter = 0)))
+            assertEquals(CardReaderRoute.EID_BLOCKED, viewModel.viewState.value.currentRoute)
+            // The SDK ends the workflow it was told to cancel.
+            sdkSends(SdkSignal.ChangePinFailed("User_Cancelled"))
+
+            viewModel.setEvent(Event.OnRestartAfterPinBlockedClick)
+            runCurrent()
+
+            with(viewModel.viewState.value) {
+                assertEquals(CardReaderRoute.ONBOARDING_CARD, currentRoute)
+                assertEquals(CardReaderFlowType.ISSUANCE, activeFlowType)
+            }
+            assertEquals(1, sent("RUN_CHANGE_PIN"))
+            assertEquals(2, sent("RUN_AUTH"))
+        }
+
+    @Test
+    fun `when the blocked screen is closed, then the flow asks before it is left`() = runTest {
+        startIssuance()
+        sdkSends(SdkSignal.EnterPuk(card(retryCounter = 0)))
+
+        viewModel.setEvent(Event.OnCloseButtonClick)
+
+        assertTrue(viewModel.viewState.value.isCancelFlowDialogVisible)
+        assertEquals(CardReaderRoute.EID_BLOCKED, viewModel.viewState.value.currentRoute)
+    }
+
+    @Test
+    fun `when back is pressed on the blocked screen, then the flow asks before it is left`() = runTest {
+        startIssuance()
+        sdkSends(SdkSignal.EnterPuk(card(retryCounter = 0)))
+
+        viewModel.setEvent(Event.Pop)
+
+        assertTrue(viewModel.viewState.value.isCancelFlowDialogVisible)
+        assertEquals(CardReaderRoute.EID_BLOCKED, viewModel.viewState.value.currentRoute)
+        // Only the blocked PIN itself ended the issuance; back does not leave the flow.
+        verify(addDocumentInteractor, times(1)).cancelIssuance()
+    }
+
+    @Test
+    fun `when the CAN success screen moves on, then the last try warning comes before the card PIN`() =
+        runTest {
+            whenever(resourceProvider.getString(R.string.pid_issuance_sheet_eID_PIN_not_set_title))
+                .thenReturn("info")
+            startIssuance()
+            viewModel.setEvent(Event.OnEnterCanButtonPress)
+            viewModel.typeIntoCodeField("123456")
+            viewModel.setEvent(Event.OnCanUpdate)
+            sdkSends(pin(retryCounter = 1))
+            assertEquals(CardReaderRoute.ENTER_CAN_SUCCESS, viewModel.viewState.value.currentRoute)
+
+            viewModel.setEvent(Event.OnContinueToLastTryClick)
+
+            with(viewModel.viewState.value) {
+                assertEquals(CardReaderRoute.LAST_TRY_PIN, currentRoute)
+                // Not a code entry, so it has no code-entry sheet title.
+                assertNull(bottomSheetTitle)
+            }
+
+            // A repeat of the request already acted on leaves the warning where it is.
+            sdkSends(pin(retryCounter = 1))
+            assertEquals(CardReaderRoute.LAST_TRY_PIN, viewModel.viewState.value.currentRoute)
+
+            viewModel.setEvent(Event.OnEnterLastTryPinClick)
+
+            assertEquals(CardReaderRoute.ENTER_PIN, viewModel.viewState.value.currentRoute)
+        }
 
     @Test
     fun `when the SDK pauses the read, then the card is asked for again and the workflow continued`() =

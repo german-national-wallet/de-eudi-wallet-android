@@ -28,6 +28,9 @@ internal class EnvironmentConfigImpl(override val logConfig: LogConfig) :
     override val serverHostURL: String
         get() = "https://staging.wallet-backend.example.invalid"
 
+    override val responseSigningCrlUrl: String
+        get() = "http://staging.mdvm-crl.example.invalid/crl/ca_wp_nw_01.crl"
+
     override val OTEL_WALLET_AUTH_TOKEN: String
         get() = BuildConfig.OTEL_WALLET_AUTH_TOKEN
 

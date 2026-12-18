@@ -53,8 +53,8 @@ class RevocationNotificationManager(
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_status_bar)
-            .setContentTitle(resourceProvider.getString(R.string.notification_revoked_title))
-            .setContentText(resourceProvider.getString(R.string.notification_revoked_body))
+            .setContentTitle(resourceProvider.getString(R.string.notification_wallet_revoked_title))
+            .setContentText(resourceProvider.getString(R.string.notification_wallet_revoked_body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentIntent)
             .setAutoCancel(true)

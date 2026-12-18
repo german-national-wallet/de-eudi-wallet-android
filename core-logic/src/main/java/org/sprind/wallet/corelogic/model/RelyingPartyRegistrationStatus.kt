@@ -38,6 +38,8 @@ sealed interface RelyingPartyRegistrationStatus {
         val supervisoryAuthorityUri: String? = null,
         val supportUri: String? = null,
         val infoUri: String? = null,
+        /** The relying party as its certificate describes it, for the service details screen (WD-5511). */
+        val provider: ProviderInfo? = null,
     ) : RelyingPartyRegistrationStatus
 
     /** The certificate validated, but the request asks for claims it does not register. */
@@ -84,6 +86,10 @@ val RelyingPartyRegistrationStatus.rejectsRequest: Boolean
         is RelyingPartyRegistrationStatus.WithinRegisteredScope,
             -> false
     }
+
+/** The relying party as its validated certificate describes it, for its service details (WD-5511). */
+val RelyingPartyRegistrationStatus.provider: ProviderInfo?
+    get() = (this as? RelyingPartyRegistrationStatus.WithinRegisteredScope)?.provider
 
 /** The relying party's own support contact (WRPRC `support_uri`), from a validated certificate only. */
 val RelyingPartyRegistrationStatus.supportUri: String?
@@ -135,6 +141,7 @@ private fun RegistrationCertificateResult.toRelyingPartyRegistrationStatus(): Re
                     supervisoryAuthorityUri = supervisoryAuthorityUri,
                     supportUri = registration.supportUri?.takeIf { it.isNotBlank() },
                     infoUri = registration.infoUri?.takeIf { it.isNotBlank() },
+                    provider = toProviderInfo(),
                 )
             } else {
                 RelyingPartyRegistrationStatus.OverAsking(

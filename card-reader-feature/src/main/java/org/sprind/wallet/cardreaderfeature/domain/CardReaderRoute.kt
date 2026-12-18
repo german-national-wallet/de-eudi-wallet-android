@@ -46,7 +46,10 @@ enum class CardReaderRoute {
     // Follow-up NFC prompt shown after the CAN has been entered.
     NFC_SCAN_CAN,
     ENTER_CAN_SUCCESS,
-    ENTER_PUK,
+    // Warns that the PIN entry after the CAN is the last one before the PIN is blocked.
+    LAST_TRY_PIN,
+    // Dead end of a blocked PIN: the PUK that unblocks it is entered in the AusweisApp, not here.
+    EID_BLOCKED,
     NFC_SCAN_PUK,
     TRANSPORT_PIN_LETTER,
     ENTER_TRANSPORT_PIN,
@@ -72,6 +75,25 @@ val CardReaderRoute.isNfcPrompt: Boolean
     }
 
 /**
+ * Whether the toolbar offers the back arrow on this route.
+ *
+ * These come after the card has taken a code, which cannot be gone back to: the CAN success and
+ * last try screens after the CAN, the issuance consent after the whole read, the blocked PIN after
+ * the last PIN. Back is disabled there, so the arrow would do nothing; the user moves on with the
+ * screen's buttons instead.
+ */
+val CardReaderRoute.showsBackAction: Boolean
+    get() = when (this) {
+        CardReaderRoute.ENTER_CAN_SUCCESS,
+        CardReaderRoute.LAST_TRY_PIN,
+        CardReaderRoute.EID_BLOCKED,
+        CardReaderRoute.ISSUANCE_CONSENT,
+        -> false
+
+        else -> true
+    }
+
+/**
  * Whether the toolbar offers the close ("X") action on this route.
  *
  * These keep only the back arrow, as the designs and iOS show: on the card question, the flow's
@@ -91,10 +113,11 @@ val CardReaderRoute.showsCloseAction: Boolean
 /**
  * Whether the toolbar shows the "?" help action, which opens the route's help page or sheet.
  *
- * The NFC activation step just hands the user to the system settings, the PUK step is not modelled
- * yet, and the success screen hides the toolbar altogether, so on those the icon would open nothing.
- * The opening card question, the steps overview and the data consent go without it, as their designs
- * do; the card question opens its sheet from the "Uses the eID function" link instead.
+ * The NFC activation step just hands the user to the system settings, the blocked PIN screen draws
+ * its artwork in place of the toolbar, and the success screen hides the toolbar altogether, so on
+ * those the icon would open nothing. The opening card question, the steps overview, the data consent
+ * and the last try warning go without it, as their designs do; the card question opens its sheet
+ * from the "Uses the eID function" link instead.
  */
 val CardReaderRoute.showsToolbarHelpAction: Boolean
     get() = when (this) {
@@ -104,7 +127,8 @@ val CardReaderRoute.showsToolbarHelpAction: Boolean
         CardReaderRoute.NO_CARD_INFO,
         CardReaderRoute.NFC_ACTIVATION,
         CardReaderRoute.NO_PIN_LETTER_INFO,
-        CardReaderRoute.ENTER_PUK,
+        CardReaderRoute.LAST_TRY_PIN,
+        CardReaderRoute.EID_BLOCKED,
         CardReaderRoute.COMPLETED,
         -> false
 
@@ -119,6 +143,11 @@ fun CardReaderRoute.defaultNavigationPolicy(): CardReaderNavigationPolicy = Card
             this == CardReaderRoute.NO_PIN_LETTER_INFO ||
             this == CardReaderRoute.NFC_ACTIVATION -> CardReaderBackBehavior.PREVIOUS_ROUTE
         isNfcPrompt -> CardReaderBackBehavior.PREVIOUS_ROUTE
+        // Reached in either flow, so it is in neither list. There is nothing to go back to, so back
+        // asks before leaving, as the close action does.
+        this == CardReaderRoute.EID_BLOCKED -> CardReaderBackBehavior.CONFIRM_CANCEL
+        // A detour of the PIN change after the CAN, which the card has already taken.
+        this == CardReaderRoute.LAST_TRY_PIN -> CardReaderBackBehavior.DISABLED
         else -> CardReaderBackBehavior.EXIT_TO_DASHBOARD
     },
 )

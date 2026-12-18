@@ -83,7 +83,10 @@ fun CardScanStatusSheetContent(
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp)) {
-            ScanStatusMark(status = status, readingProgress = readingProgress)
+            ScanStatusMark(
+                status = status,
+                readingProgress = readingProgress.takeIf { scanReason.reportsReadingProgress },
+            )
 
             Column(
                 modifier = Modifier
@@ -148,26 +151,16 @@ private fun ScanStatusMark(
     readingProgress: Int?,
 ) {
     if (status == CardScanStatus.IN_PROGRESS) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (readingProgress == null) {
             CircularProgressIndicator(
-                progress = { (readingProgress ?: 0) / PERCENT_FULL },
                 color = SCAN_SUCCESS_COLOR,
                 modifier = Modifier
                     .size(SCAN_MARK_SIZE)
-                    // The percentage right next to it is what says how far the read is.
+                    // Decorative: the title right below says the card is being read.
                     .clearAndSetSemantics { },
             )
-            Text(
-                text = stringResource(
-                    R.string.nfc_scanning_progress_percentage,
-                    readingProgress ?: 0,
-                ),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+        } else {
+            ReadingProgress(readingProgress)
         }
         return
     }
@@ -180,6 +173,28 @@ private fun ScanStatusMark(
             .clearAndSetSemantics { },
         contentScale = ContentScale.Fit,
     )
+}
+
+@Composable
+private fun ReadingProgress(readingProgress: Int) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            progress = { readingProgress / PERCENT_FULL },
+            color = SCAN_SUCCESS_COLOR,
+            modifier = Modifier
+                .size(SCAN_MARK_SIZE)
+                // The percentage right next to it is what says how far the read is.
+                .clearAndSetSemantics { },
+        )
+        Text(
+            text = stringResource(R.string.nfc_scanning_progress_percentage, readingProgress),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
 }
 
 @Composable
@@ -268,6 +283,19 @@ private fun scanStatusParagraph(
         CardScanStatus.FAILED -> R.string.nfc_scanning_system_sheet_nfc_paragraph_error_retry
     }
 )
+
+/**
+ * Whether the SDK reports how far this read is. Not a gap in this app, so don't try to wire a
+ * percentage up for the other reads: there is none to show.
+ *
+ * The progress is AusweisApp's own, sent in its STATUS messages, and it only moves in the
+ * authentication's steps after the eID PIN (provider check 20 %, eID check 40 %, reading 60 %,
+ * sending 80 %). Reading the CAN only opens the secure channel, which leaves the value as it is,
+ * and the change PIN workflow (transport PIN, new PIN) never sets it. Those reads would sit at 0 %
+ * until they end, so they get an indeterminate spinner instead (WD-5554).
+ */
+private val NfcScanReason.reportsReadingProgress: Boolean
+    get() = this == NfcScanReason.EID_PIN
 
 private val NfcScanReason.successParagraph: Int
     get() = when (this) {

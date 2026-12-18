@@ -42,6 +42,7 @@ dependencies {
     implementation(project(LibraryModule.AnalyticsLogic.path))
 
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.browser)
     implementation(libs.nimbus.jose.jwt)
 
     testImplementation(project(LibraryModule.TestLogic.path))
@@ -49,6 +50,7 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.timber)
     testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.bouncy.castle.pkix)
 
     // Siop-Openid4VP library. Only PresentationErrorMapper.kt references NiScy types, and
     // only inside function bodies: no openid4vp type appears in any public signature, so
@@ -64,3 +66,12 @@ excludeFromKoverReport(
     excludedClasses = KoverExclusionRules.CoreLogic.classes,
     excludedPackages = KoverExclusionRules.CoreLogic.packages,
 )
+// The *TrustAnchorsTest pinning tests read the anchor lists and their PEMs from disk, outside what
+// Gradle tracks: declare them, so changing a certificate reruns the tests instead of reusing a
+// cached result.
+tasks.withType<Test>().configureEach {
+    inputs.files(fileTree("src") { include("*/java/**/*TrustAnchors.kt") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(fileTree("../resources-logic/src") { include("*/res/raw/*.pem") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}

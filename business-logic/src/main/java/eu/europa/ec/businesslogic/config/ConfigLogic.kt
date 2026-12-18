@@ -81,10 +81,6 @@ interface ConfigLogic {
     val credentialCatalogueUrl: LocalizedUrl get() = environmentConfig.credentialCatalogueUrl
 }
 
-enum class AppFlavor {
-    DEV, DEMO
-}
-
 enum class AppBuildType {
     DEBUG, RELEASE;
 
@@ -100,8 +96,21 @@ enum class AppBuildType {
 
 abstract class EnvironmentConfig {
 
-    val connectTimeoutSeconds: Long get() = 60
-    val readTimeoutSeconds: Long get() = 60
+    /*
+     * Timeouts of the base OkHttp client, which every HTTP client the app uses for its own requests
+     * derives from (wallet backend, OpenID4VCI/VP via wallet-core, feature flags, images). The
+     * OpenTelemetry exporter is the exception: it builds its own sender with its own defaults.
+     *
+     * Each timeout bounds one phase, not the whole call: connecting, the gap between two bytes
+     * read, the gap between two bytes written. A request fails once the server stays silent for
+     * 30s, matching iOS's timeoutIntervalForRequest (WD-5389), and most flows then show the
+     * "That took too long" dialog. A server that keeps trickling bytes is not cut off, there is
+     * no callTimeout, as on iOS. The write timeout is above OkHttp's 10s default, so that a large
+     * presentation response on a slow link is not cut short.
+     */
+    val connectTimeoutSeconds: Long get() = 30
+    val readTimeoutSeconds: Long get() = 30
+    val writeTimeoutSeconds: Long get() = 30
 
     /**
      * Open Telemetry service name (i.e. dev-android)
@@ -122,18 +131,25 @@ abstract class EnvironmentConfig {
      */
     abstract val serverHostURL: String
 
+    /**
+     * The only CRL the backend's response signing certificate may name: the one of the MDVM subCA
+     * it is issued by. Served over plain http only, which is fine as the CRL is signed; the
+     * network security config allows http to this host and no other.
+     */
+    abstract val responseSigningCrlUrl: String
+
     abstract val pidIssuerSpec: PidIssuerSpec
 
     abstract val walletBackendPinnerSpecs: List<OkCertificatePinnerSpec>
 
-    /** Data-protection complaint form behind "Report suspicion". */
-    abstract val dataProtectionComplaintUrl: String
-
     /** Wallet page behind the report-issue actions of the presentation error states. */
     abstract val reportIssueUrl: String
 
-    /** Support form behind "Contact d-you" on error dialogs; the trace ID is appended as `trace_id`. */
-    abstract val supportFormUrl: String
+    /**
+     * Android support form behind "Contact d-you" on error dialogs, one per app language; the trace
+     * ID is appended as `trace_id`. A blank address hides the button.
+     */
+    abstract val supportFormUrl: LocalizedUrl
 
     /** Credential catalogue, opened by the dashboard's "add more credentials" teaser. */
     abstract val credentialCatalogueUrl: LocalizedUrl

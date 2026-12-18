@@ -18,20 +18,21 @@ package eu.europa.ec.corelogic.config
 
 import android.content.Context
 import com.nimbusds.jose.JWEAlgorithm
-import com.nimbusds.jose.EncryptionMethod as JweEncryptionMethod
 import com.nimbusds.jose.jwk.Curve
 import eu.europa.ec.businesslogic.BuildConfig
 import eu.europa.ec.businesslogic.config.ConfigLogic
+import eu.europa.ec.eudi.iso18013.transfer.readerauth.CrlCache
+import eu.europa.ec.eudi.iso18013.transfer.readerauth.RevocationPolicy
 import eu.europa.ec.eudi.openid4vci.CredentialResponseEncryptionPolicy
 import eu.europa.ec.eudi.openid4vci.EcConfig
 import eu.europa.ec.eudi.openid4vci.EncryptionSupportConfig
 import eu.europa.ec.eudi.wallet.EudiWalletConfig
+import eu.europa.ec.eudi.wallet.document.KeyProtectionPolicy
 import eu.europa.ec.eudi.wallet.issue.openid4vci.AuthorizationHandler
 import eu.europa.ec.eudi.wallet.issue.openid4vci.OpenId4VciManager
 import eu.europa.ec.eudi.wallet.issue.openid4vci.dpop.DPopConfig
+import eu.europa.ec.eudi.wallet.logging.Logger
 import eu.europa.ec.eudi.wallet.registration.relyingparty.WrpRegistrationPolicy
-import eu.europa.ec.eudi.iso18013.transfer.readerauth.CrlCache
-import eu.europa.ec.eudi.iso18013.transfer.readerauth.RevocationPolicy
 import eu.europa.ec.eudi.wallet.transfer.openId4vp.ClientIdScheme
 import eu.europa.ec.eudi.wallet.transfer.openId4vp.EncryptionAlgorithm
 import eu.europa.ec.eudi.wallet.transfer.openId4vp.EncryptionMethod
@@ -39,19 +40,24 @@ import eu.europa.ec.eudi.wallet.transfer.openId4vp.Format
 import eu.europa.ec.eudi.wallet.transfer.openId4vp.OpenId4VpConfig.ErrorDispatchPolicy
 import eu.europa.ec.eudi.wallet.trust.inCacheDirectory
 import io.ktor.client.HttpClient
-import org.sprind.wallet.corelogic.config.accessCaTrustAnchors
-import org.sprind.wallet.corelogic.config.readCertificate
-import org.sprind.wallet.corelogic.config.registrationCaTrustAnchors
-import org.sprind.wallet.corelogic.config.requireSignedIssuerMetadata
-import org.sprind.wallet.corelogic.securearea.RwscaCreateKeySettings
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.securearea.AndroidKeystoreCreateKeySettings
 import org.multipaz.securearea.AndroidKeystoreSecureArea
 import org.multipaz.securearea.SecureArea
 import org.multipaz.storage.Storage
+import org.sprind.wallet.corelogic.config.PidProviderChainTrust
+import org.sprind.wallet.corelogic.config.accessCaTrustAnchors
+import org.sprind.wallet.corelogic.config.enforcePidProviderTrust
+import org.sprind.wallet.corelogic.config.pidProviderTrustAnchors
+import org.sprind.wallet.corelogic.config.readCertificate
+import org.sprind.wallet.corelogic.config.registrationCaTrustAnchors
+import org.sprind.wallet.corelogic.config.requireSignedIssuerMetadata
+import org.sprind.wallet.corelogic.model.AUTHORIZATION_EXPIRES_IN_CLAIM
+import org.sprind.wallet.corelogic.securearea.RwscaCreateKeySettings
 import java.security.SecureRandom
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
+import com.nimbusds.jose.EncryptionMethod as JweEncryptionMethod
 
 internal class WalletCoreConfigImpl(
     private val context: Context,
@@ -63,6 +69,7 @@ internal class WalletCoreConfigImpl(
     private val androidKeystoreSecureArea: SecureArea,
     private val storage: Storage,
     private val ktorHttpClient: HttpClient,
+    private val logger: Logger,
 ) : WalletCoreConfig {
 
     private var _config: EudiWalletConfig? = null
@@ -70,6 +77,13 @@ internal class WalletCoreConfigImpl(
     private val sharedCrlCache by lazy { CrlCache.inCacheDirectory(context, CRL_REFRESH_INTERVAL) { ktorHttpClient } }
 
     private val signedIssuerMetadataPolicy by lazy { requireSignedIssuerMetadata(context, sharedCrlCache) }
+
+    private val pidProviderChainTrust by lazy {
+        PidProviderChainTrust(
+            loadAnchors = { pidProviderTrustAnchors.map { context.readCertificate(it) } },
+            logger = logger,
+        )
+    }
 
     private val flavorErrorDispatchPolicy: ErrorDispatchPolicy
         get() = when (configLogic.appFlavor) {
@@ -88,6 +102,7 @@ internal class WalletCoreConfigImpl(
             withDPopConfig(keyAttestedDPopConfig())
             withIssuanceMetadataStorage(storage)
             withIssuerMetadataPolicy(signedIssuerMetadataPolicy)
+            withTokenResponseClaimsToKeep(AUTHORIZATION_EXPIRES_IN_CLAIM)
             // EUDI added
             withAuthorizationHandler(ausweisSdkAuthorizationHandler)
         }
@@ -97,9 +112,9 @@ internal class WalletCoreConfigImpl(
             if (_config == null) {
                 _config = EudiWalletConfig {
                     configureDocumentKeyCreation(
-                        userAuthenticationRequired = false,
+                        userAuthentication = KeyProtectionPolicy.Disabled,
+                        strongBox = KeyProtectionPolicy.IfSupported,
                         userAuthenticationTimeout = DOCUMENT_USER_AUTHENTICATION_TIMEOUT,
-                        useStrongBoxForKeys = true
                     )
                     configureOpenId4Vp {
                         withEncryptionAlgorithms(listOf(EncryptionAlgorithm.ECDH_ES))
@@ -143,6 +158,7 @@ internal class WalletCoreConfigImpl(
                         registrationCaTrustAnchors.map { context.readCertificate(it) },
                         revocationPolicy = RevocationPolicy.HardFail,
                     )
+                    configureIssuerTrust { enforcePidProviderTrust(pidProviderChainTrust) }
                     configureCrlCache(sharedCrlCache)
                     configureWrpRegistrationPolicy(WrpRegistrationPolicy.Enabled)
                 }
@@ -160,6 +176,7 @@ internal class WalletCoreConfigImpl(
                 .withDPopConfig(keyAttestedDPopConfig())
                 .withIssuanceMetadataStorage(storage)
                 .withIssuerMetadataPolicy(signedIssuerMetadataPolicy)
+                .withTokenResponseClaimsToKeep(AUTHORIZATION_EXPIRES_IN_CLAIM)
                 .withAuthorizationHandler(authorizationHandler = ausweisSdkAuthorizationHandler)
                 .build(),
             EUDIW_ISSUER_URL to OpenId4VciManager.Config.Builder()
@@ -184,6 +201,7 @@ internal class WalletCoreConfigImpl(
                 .withDPopConfig(defaultDPopConfig)
                 .withIssuanceMetadataStorage(storage)
                 .withIssuerMetadataPolicy(signedIssuerMetadataPolicy)
+                .withTokenResponseClaimsToKeep(AUTHORIZATION_EXPIRES_IN_CLAIM)
                 .build(),
         )
 

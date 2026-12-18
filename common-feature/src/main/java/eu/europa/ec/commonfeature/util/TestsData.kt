@@ -22,8 +22,6 @@ import eu.europa.ec.eudi.openid4vci.TxCodeInputMode
 import eu.europa.ec.commonfeature.model.DocumentOptionItemUi
 import eu.europa.ec.commonfeature.model.DocumentUi
 import eu.europa.ec.commonfeature.model.DocumentUiIssuanceState
-import eu.europa.ec.commonfeature.ui.document_details.domain.DocumentDetailsDomain
-import eu.europa.ec.commonfeature.ui.document_details.domain.DocumentItem
 import eu.europa.ec.corelogic.model.DocumentIdentifier
 import eu.europa.ec.uilogic.component.ListItemData
 import eu.europa.ec.uilogic.component.ListItemMainContentData
@@ -141,67 +139,6 @@ object TestsData {
         userFullName = "JAN ANDERSSON"
     )
 
-    val mockedBasicPidDomain = DocumentDetailsDomain(
-        docName = mockedDocUiNamePid,
-        docId = mockedPidId,
-        documentIdentifier = DocumentIdentifier.MdocPid,
-        documentExpirationDateFormatted = mockedFormattedExpirationDate,
-        documentHasExpired = mockedDocumentHasExpired,
-        documentImage = "",
-        userFullName = "JAN ANDERSSON",
-        detailsItems = listOf(
-            DocumentItem(
-                elementIdentifier = "family_name",
-                value = "ANDERSSON",
-                readableName = "family_name",
-                docId = mockedPidId
-            ),
-            DocumentItem(
-                elementIdentifier = "given_name",
-                value = "JAN",
-                readableName = "given_name",
-                docId = mockedPidId
-            ),
-            DocumentItem(
-                elementIdentifier = "age_over_18",
-                value = "yes",
-                readableName = "age_over_18",
-                docId = mockedPidId
-            ),
-            DocumentItem(
-                elementIdentifier = "age_over_65",
-                value = "no",
-                readableName = "age_over_65",
-                docId = mockedPidId
-            ),
-            DocumentItem(
-                elementIdentifier = "age_birth_year",
-                value = "1985",
-                readableName = "age_birth_year",
-                docId = mockedPidId
-            ),
-
-            DocumentItem(
-                elementIdentifier = "birth_city",
-                value = "KATRINEHOLM",
-                readableName = "birth_city",
-                docId = mockedPidId
-            ),
-            DocumentItem(
-                elementIdentifier = "gender",
-                value = "male",
-                readableName = "gender",
-                docId = mockedPidId
-            ),
-            DocumentItem(
-                elementIdentifier = "expiry_date",
-                value = "30 Mar 2050",
-                readableName = "expiry_date",
-                docId = mockedPidId
-            )
-        )
-    )
-
     val mockedFullMdlUi = DocumentUi(
         documentId = mockedMdlId,
         documentName = mockedMdlDocName,
@@ -270,71 +207,6 @@ object TestsData {
             )
         ),
         userFullName = "JAN ANDERSSON"
-    )
-
-    val mockedBasicMdlDomain = DocumentDetailsDomain(
-        docName = mockedDocUiNameMdl,
-        docId = mockedMdlId,
-        documentIdentifier = DocumentIdentifier.OTHER("org.iso.18013.5.1.mDL"),
-        documentExpirationDateFormatted = mockedFormattedExpirationDate,
-        documentHasExpired = mockedDocumentHasExpired,
-        documentImage = "",
-        userFullName = "JAN ANDERSSON",
-        detailsItems = listOf(
-            DocumentItem(
-                elementIdentifier = "family_name",
-                value = "ANDERSSON",
-                readableName = "family_name",
-                docId = mockedMdlId
-            ),
-            DocumentItem(
-                elementIdentifier = "given_name",
-                value = "JAN",
-                readableName = "given_name",
-                docId = mockedMdlId
-            ),
-            DocumentItem(
-                elementIdentifier = "birth_place",
-                value = "SWEDEN",
-                readableName = "birth_place",
-                docId = mockedMdlId
-            ),
-            DocumentItem(
-                elementIdentifier = "expiry_date",
-                value = "30 Mar 2050",
-                readableName = "expiry_date",
-                docId = mockedMdlId
-            ),
-            DocumentItem(
-                elementIdentifier = "portrait",
-                value = "SE",
-                readableName = "portrait",
-                docId = mockedMdlId
-            ),
-            DocumentItem(
-                elementIdentifier = "driving_privileges",
-                value = "issue_date: 1 Jul 2010\n" +
-                        "expiry_date: 30 Mar 2050\n" +
-                        "vehicle_category_code: A\n" +
-                        "issue_date: 19 May 2008\n" +
-                        "expiry_date: 30 Mar 2050\n" +
-                        "vehicle_category_code: B",
-                readableName = "driving_privileges",
-                docId = mockedMdlId
-            ),
-            DocumentItem(
-                elementIdentifier = "signature_usual_mark",
-                value = "SE",
-                readableName = "signature_usual_mark",
-                docId = mockedMdlId
-            ),
-            DocumentItem(
-                elementIdentifier = "sex",
-                value = "male",
-                readableName = "sex",
-                docId = mockedMdlId
-            )
-        )
     )
 
     val mockedMdlUiWithNoUserNameAndNoUserImage: DocumentUi = mockedFullMdlUi

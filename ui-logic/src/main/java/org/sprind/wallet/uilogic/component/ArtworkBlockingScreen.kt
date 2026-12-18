@@ -51,6 +51,7 @@ import eu.europa.ec.uilogic.component.wrap.WrapButton
  * @param isLoading replaces the body and the actions with a loading indicator.
  * @param showClose whether the close button is drawn; system back still runs [onBack] without it.
  * @param closeModifier applied to the close button, e.g. for a test tag.
+ * @param details shown under the body, e.g. the error code and trace ID.
  */
 @Composable
 fun ArtworkBlockingScreen(
@@ -63,6 +64,7 @@ fun ArtworkBlockingScreen(
     isLoading: Boolean = false,
     showClose: Boolean = true,
     closeModifier: Modifier = Modifier,
+    details: (@Composable ColumnScope.() -> Unit)? = null,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
     ContentScreen(
@@ -96,6 +98,7 @@ fun ArtworkBlockingScreen(
                 )
             },
             body = { Text(stringResource(bodyRes)) },
+            extraContent = details,
         )
     }
 }

@@ -1,6 +1,7 @@
 package eu.europa.ec.commonfeature.ui.issuer_details
 
 import android.annotation.SuppressLint
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import eu.europa.ec.commonfeature.model.DocumentType
@@ -54,6 +56,8 @@ import eu.europa.ec.uilogic.component.wrap.WrapImage
 import eu.europa.ec.uilogic.component.wrap.WrapText
 import eu.europa.ec.uilogic.extension.openUrl
 import org.sprind.wallet.resourceslogic.theme.values.ThemeTextStyles
+import org.sprind.wallet.uilogic.component.dialog.RedirectInfoDialog
+import org.sprind.wallet.uilogic.component.dialog.RedirectInfoDialogConfig
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -69,11 +73,10 @@ fun IssuerDetailsContent(
     ContentScreen(
         onBack = { viewModel.setEvent(Event.Pop) },
         stickyBottom = { padding ->
-            // An eID certificate names no one a problem could be reported to.
-            if (state.issuerData.eidCertificate == null) {
+            if (state.reportLink != null) {
                 IssuerDetailsStickyButton(
                     modifier = Modifier.padding(padding),
-                    documentType = state.issuerData.documentType,
+                    textRes = state.issuerData.documentType.issuerDetailsStrings().secButton,
                     onClick = { viewModel.setEvent(Event.Report) }
                 )
             }
@@ -89,12 +92,23 @@ fun IssuerDetailsContent(
             viewModel = viewModel
         )
     }
+
+    state.pendingLink?.let { link ->
+        RedirectInfoDialog(
+            config = RedirectInfoDialogConfig(
+                target = link.toUri(),
+                onConfirm = { viewModel.setEvent(Event.LinkConfirmed) },
+                onDismiss = { viewModel.setEvent(Event.LinkDismissed) },
+            )
+        )
+    }
 }
 
+/** The report button at the bottom of a provider's details; also used by the relying party's (WD-5511). */
 @Composable
-private fun IssuerDetailsStickyButton(
+internal fun IssuerDetailsStickyButton(
     modifier: Modifier = Modifier,
-    documentType: DocumentType,
+    @StringRes textRes: Int,
     onClick: () -> Unit,
 ) {
     WrapButton(
@@ -105,7 +119,7 @@ private fun IssuerDetailsStickyButton(
         modifier = modifier.fillMaxWidth()
     ) {
         TextAndIcon(
-            textValue = stringResource(documentType.issuerDetailsStrings().secButton),
+            textValue = stringResource(textRes),
             textConfig = TextConfig(
                 style = ThemeTextStyles.onSecondaryButton,
                 color = ThemeColors.onSecondaryButton,
@@ -276,8 +290,9 @@ private fun IssuerDetailsNavigationEffect(
     }
 }
 
+/** One labelled row of a provider's details; also used by the relying party's (WD-5511). */
 @Composable
-private fun IssuerDetailItem(
+internal fun IssuerDetailItem(
     leadingIcon: IconData,
     label: String,
     value: String,
@@ -379,6 +394,7 @@ private fun IssuerDetailScreenPidPreview() {
             identifier = "DP:DE-du-f553fd5845a0ee9c936c1ac60af8cad8479627a3",
             country = "DE",
             supportUri = "https://www.bundesdruckerei.de/de/support",
+            supervisoryAuthorityUri = "https://www.bfdi.bund.de",
             imageRes = R.drawable.bundesdruckerei_logo_squared,
             documentType = DocumentType.PID,
         )
@@ -417,6 +433,7 @@ private fun IssuerDetailScreenEidCertificatePreview() {
     }
 }
 
+/** No authority in the certificate, so no report button. */
 @SuppressLint("ViewModelConstructorInComposable")
 @ThemeModeWithGermanAndEnglishPreviews
 @Composable

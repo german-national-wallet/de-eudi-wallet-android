@@ -25,18 +25,16 @@ import androidx.navigation.navArgument
 import androidx.navigation.toRoute
 import eu.europa.ec.commonfeature.config.IssuanceFlowUiConfig
 import eu.europa.ec.commonfeature.ui.issuer_details.model.IssuerInfo
-import eu.europa.ec.eudi.openid4vci.CredentialConfigurationIdentifier
 import eu.europa.ec.uilogic.navigation.CardReaderScreens
 import eu.europa.ec.uilogic.navigation.ModuleRoute
-import kotlinx.serialization.json.Json
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
+import org.sprind.wallet.commonfeature.navigation.CredentialTypesArg
+import org.sprind.wallet.commonfeature.navigation.credentialTypesFromArg
 import org.sprind.wallet.cardreaderfeature.ui.document.issuer_details.IssuerDetailsScreen
 import org.sprind.wallet.cardreaderfeature.ui.document.privacy.PrivacyPolicyRoute
 import org.sprind.wallet.cardreaderfeature.ui.document.privacy.PrivacyPolicyScreen
 import org.sprind.wallet.cardreaderfeature.ui.document.read.ReadCardScreen
-
-const val CredentialTypesArg = "credentialTypes"
 
 fun NavGraphBuilder.featureCardReaderGraph(navController: NavController) {
     navigation(
@@ -58,9 +56,7 @@ fun NavGraphBuilder.featureCardReaderGraph(navController: NavController) {
                         IssuanceFlowUiConfig.fromString(
                             it.arguments?.getString("flowType").orEmpty(),
                         ),
-                        it.arguments?.getString(CredentialTypesArg)?.let { arg ->
-                            Json.decodeFromString<Set<CredentialConfigurationIdentifier>>(arg)
-                        }.orEmpty()
+                        credentialTypesFromArg(it.arguments?.getString(CredentialTypesArg))
                     )
                 }
             )

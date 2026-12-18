@@ -88,4 +88,37 @@
      incomplete. [MAX_LENGTH=20]
     -->
     <string name="generic_default_document_name">Document</string>
+
+    <!--
+     Rate Limits screen of the debug menu (dev and sandbox only): its menu entry and title, and
+     the controls that arm a fake HTTP 429 for the next request to a chosen service, so testers
+     can see the rate-limit dialog in the real flows (WD-5474). Retry-After is the HTTP header
+     name and is not translated. [MAX_LENGTH=40]
+    -->
+    <string name="settings_rate_limits_title">Rate Limits</string>
+    <string name="settings_rate_limits_retry_after_seconds">Retry-After: 30 s</string>
+    <string name="settings_rate_limits_retry_after_minutes">Retry-After: 90 s</string>
+    <string name="settings_rate_limits_retry_after_unknown">No Retry-After</string>
+    <string name="settings_rate_limits_fake_429_section">Fake HTTP 429 in the real flows</string>
+    <string name="settings_rate_limits_fake_429_description">Answers the next request to the chosen service with a 429, as the gateway would. It survives a restart, so it can hit startup registration, and is used only once: the retry goes through.</string>
+    <string name="settings_rate_limits_fake_429_target_mdvm">MDVM (app attestation)</string>
+    <string name="settings_rate_limits_fake_429_target_wpb">WPB (registration, wallet attestation)</string>
+    <string name="settings_rate_limits_fake_429_target_rwsca">RWSCA (remote HSM)</string>
+    <string name="settings_rate_limits_fake_429_target_pid_issuer">PID provider</string>
+    <string name="settings_rate_limits_fake_429_target_other_host">Other host (relying party, issuer)</string>
+    <string name="settings_rate_limits_fake_429_arm">Arm fake 429</string>
+    <string name="settings_rate_limits_fake_429_disarm">Disarm</string>
+    <string name="settings_rate_limits_fake_429_armed">Armed: %1$s, %2$s</string>
+    <string name="settings_rate_limits_fake_429_not_armed">Not armed</string>
+
+    <!--
+     MDVM errors screen of the debug menu (dev and sandbox only): its menu entry and title, and
+     options that make the next MDVM request fail with a chosen error code, so testers can review
+     the error screens without a backend that returns them (WD-5500). The error codes themselves
+     are shown untranslated. [MAX_LENGTH=40, banner MAX_LENGTH=240]
+    -->
+    <string name="settings_mdvm_errors_title">MDVM errors</string>
+    <string name="settings_mdvm_errors_banner">The next MDVM request fails with the selected error, then the simulation switches off. Any request takes it: one that shows the error, such as entering your PIN, or one in the background that shows nothing.</string>
+    <string name="settings_mdvm_errors_off">Off</string>
+    <string name="settings_mdvm_errors_wipes_data">Deletes all wallet data</string>
 </resources>

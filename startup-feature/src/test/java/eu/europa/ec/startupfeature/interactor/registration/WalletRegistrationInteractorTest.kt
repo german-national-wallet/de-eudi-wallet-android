@@ -173,6 +173,41 @@ class WalletRegistrationInteractorTest {
     }
 
     @Test
+    fun `passes on the type of a failed MDVM registration`() = runTest {
+        val mdvmError = MdvmErrorResponse(code = MdvmErrorType.DB_UNAVAILABLE.code, traceId = TRACE_ID)
+        whenever(mdvmInteractor.mdvmRegistration())
+            .thenReturn(ApiResult.Failure(mdvmError.toMdvmError()))
+
+        subject.registerWallet().test {
+            val failure = awaitItem() as WalletInitialRegistrationPartialState.Failure
+
+            assertEquals(MdvmErrorType.DB_UNAVAILABLE, failure.mdvmErrorType)
+            awaitComplete()
+        }
+    }
+
+    @Test
+    fun `passes on the MDVM error type of a failed renewal during wallet registration`() = runTest {
+        whenever(mdvmInteractor.mdvmRegistration()).thenReturn(ApiResult.Success(mdvmRegistration))
+        whenever(appAttestationController.registerWallet()).thenReturn(
+            flowOf(
+                WalletRegistrationPartialState.Failure(
+                    errorCode = MdvmErrorType.CHALLENGE_EXPIRED.code,
+                    traceId = TRACE_ID,
+                    mdvmErrorType = MdvmErrorType.CHALLENGE_EXPIRED,
+                )
+            )
+        )
+
+        subject.registerWallet().test {
+            val failure = awaitItem() as WalletInitialRegistrationPartialState.Failure
+
+            assertEquals(MdvmErrorType.CHALLENGE_EXPIRED, failure.mdvmErrorType)
+            awaitComplete()
+        }
+    }
+
+    @Test
     fun `keeps a wallet backend error code this app does not recognise`() = runTest {
         whenever(mdvmInteractor.mdvmRegistration()).thenReturn(ApiResult.Success(mdvmRegistration))
         whenever(appAttestationController.registerWallet()).thenReturn(

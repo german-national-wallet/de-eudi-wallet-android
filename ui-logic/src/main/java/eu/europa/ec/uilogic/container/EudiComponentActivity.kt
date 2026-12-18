@@ -42,6 +42,7 @@ import eu.europa.ec.uilogic.navigation.helper.hasDeepLink
 import eu.europa.ec.businesslogic.config.ConfigLogic
 import eu.europa.ec.corelogic.util.CoreActions
 import org.sprind.wallet.analyticslogic.controller.Telemetry
+import org.sprind.wallet.corelogic.issuance.CustomTabLauncher
 import org.sprind.wallet.businesslogic.util.SpanAttributes
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -50,6 +51,7 @@ import org.koin.androidx.compose.KoinAndroidContext
 import org.koin.core.annotation.KoinExperimentalAPI
 import org.sprind.wallet.uilogic.component.dialog.ErrorSupportActions
 import org.sprind.wallet.uilogic.component.dialog.LocalErrorSupportActions
+import org.sprind.wallet.uilogic.component.dialog.openSupportForm
 import org.sprind.wallet.uilogic.component.dialog.supportFormUri
 import java.util.concurrent.atomic.AtomicReference
 
@@ -58,11 +60,17 @@ open class EudiComponentActivity : FragmentActivity() {
     private val routerHost: RouterHost by inject()
     private val telemetry: Telemetry by inject()
     private val configLogic: ConfigLogic by inject()
+    private val customTabLauncher: CustomTabLauncher by inject()
 
     private val errorSupportActions by lazy {
         val environmentConfig = configLogic.environmentConfig
         ErrorSupportActions(
-            supportFormUri = { traceId -> supportFormUri(environmentConfig.supportFormUrl, traceId) },
+            // The form for the language of the current configuration, looked up when tapped.
+            supportFormUri = { traceId ->
+                val formUrl = environmentConfig.supportFormUrl.forLocale(resources.configuration.locales[0])
+                supportFormUri(formUrl, traceId)
+            },
+            openSupportForm = { uri -> openSupportForm(customTabLauncher, uri) },
             sendDiagnosticReport = telemetry::sendRecentLogs
                 .takeIf { environmentConfig.logConfig.isRecentLogsBufferEnabled },
             isDiagnosticReportSent = telemetry::hasSentRecentLogs,

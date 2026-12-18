@@ -17,8 +17,6 @@
 package eu.europa.ec.commonfeature.ui.document_details.model
 
 object DocumentJsonKeys {
-    const val FIRST_NAME = "given_name"
-    const val LAST_NAME = "family_name"
     const val PORTRAIT = "portrait"
     const val SIGNATURE = "signature_usual_mark"
     const val EXPIRY_DATE = "expiry_date"
@@ -28,8 +26,4 @@ object DocumentJsonKeys {
 
     val GENDER_KEYS: List<String> = listOf(GENDER, SEX)
     val BASE64_IMAGE_KEYS: List<String> = listOf(PORTRAIT, SIGNATURE)
-
-    object SdJwt {
-        const val EXPIRY = "exp"
-    }
 }

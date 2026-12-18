@@ -18,10 +18,12 @@ package org.sprind.wallet.networklogic.rwsca.api
 
 import org.sprind.wallet.networklogic.common.HttpMessageSignatureSpec
 import org.sprind.wallet.networklogic.common.HttpMessageSigningApiFactory
+import org.sprind.wallet.networklogic.common.SignedResponse
 import org.sprind.wallet.networklogic.rwsca.model.RwscaApiResult
 import org.sprind.wallet.networklogic.rwsca.model.request.RwscaCreateKeysRequest
 import org.sprind.wallet.networklogic.rwsca.model.request.RwscaInitializePinAndStartPinSessionRequest
 import org.sprind.wallet.networklogic.rwsca.model.request.RwscaSignDataRequest
+import org.sprind.wallet.networklogic.rwsca.model.request.RwscaStartPinSessionRequest
 import org.sprind.wallet.networklogic.rwsca.model.response.RwscaChallengeResponse
 import org.sprind.wallet.networklogic.rwsca.model.response.RwscaCreateKeysResponse
 import org.sprind.wallet.networklogic.rwsca.model.response.RwscaInitializePinAndStartPinSessionResponse
@@ -41,7 +43,6 @@ import java.security.PrivateKey
 private const val HEADER_AUTH_CHALLENGE = "auth-challenge"
 private const val HEADER_MDVM_TOKEN = "mdvm-token"
 private const val HEADER_RWSCA_ACCOUNT_ID = "rwsca-account-id"
-private const val HEADER_RWSCA_PIN_SESSION_TOKEN = "rwsca-pin-session-token"
 
 interface RwscaApi {
     @POST("/v2/rwsca/challenge")
@@ -49,6 +50,7 @@ interface RwscaApi {
         // no parameters
     ): Response<RwscaChallengeResponse>
 
+    @SignedResponse("rwsca-resp-sig", useAuthChallenge = false)
     @GET("/v2/rwsca/wiMetaData")
     suspend fun wiMetaData(): Response<RwscaWiMetaDataResponse>
 }
@@ -59,7 +61,6 @@ interface SigningRwscaApi {
             HEADER_AUTH_CHALLENGE,
             HEADER_MDVM_TOKEN,
             HEADER_RWSCA_ACCOUNT_ID,
-            HEADER_RWSCA_PIN_SESSION_TOKEN,
         )
     }
 
@@ -90,7 +91,6 @@ interface SigningRwscaApi {
         @Header(HEADER_AUTH_CHALLENGE) authChallenge: String,
         @Header(HEADER_MDVM_TOKEN) mdvmToken: String,
         @Header(HEADER_RWSCA_ACCOUNT_ID) rwscaAccountId: String,
-        @Header(HEADER_RWSCA_PIN_SESSION_TOKEN) rwscaPinSessionToken: String,
     ): Response<RwscaSignDataResponse>
 }
 
@@ -103,6 +103,7 @@ interface DoubleSigningRwscaApi {
         )
     }
 
+    @SignedResponse("rwsca-resp-sig")
     @POST("/v2/rwsca/initializePinAndStartPinSession")
     suspend fun initializePinAndStartPinSession(
         @Body request: RwscaInitializePinAndStartPinSessionRequest,
@@ -111,8 +112,10 @@ interface DoubleSigningRwscaApi {
         @Header(value = HEADER_RWSCA_ACCOUNT_ID) rwscaAccountId: String,
     ): Response<RwscaInitializePinAndStartPinSessionResponse>
 
+    @SignedResponse("rwsca-resp-sig")
     @POST("/v2/rwsca/startPinSession")
     suspend fun startPinSession(
+        @Body request: RwscaStartPinSessionRequest,
         @Header(HEADER_AUTH_CHALLENGE) authChallenge: String,
         @Header(HEADER_MDVM_TOKEN) mdvmToken: String,
         @Header(value = HEADER_RWSCA_ACCOUNT_ID) rwscaAccountId: String,
@@ -162,7 +165,6 @@ interface SigningRwscaApiClient {
         authChallenge: String,
         mdvmToken: String,
         rwscaAccountId: String,
-        rwscaPinSessionToken: String,
     ): RwscaApiResult<RwscaSignDataResponse>
 }
 
@@ -175,6 +177,7 @@ interface DoubleSigningRwscaApiClient {
     ): RwscaApiResult<RwscaInitializePinAndStartPinSessionResponse>
 
     suspend fun startPinSession(
+        request: RwscaStartPinSessionRequest,
         authChallenge: String,
         mdvmToken: String,
         rwscaAccountId: String,
@@ -270,14 +273,12 @@ internal class SigningRwscaApiClientImpl(private val api: SigningRwscaApi): Sign
         authChallenge: String,
         mdvmToken: String,
         rwscaAccountId: String,
-        rwscaPinSessionToken: String,
     ): RwscaApiResult<RwscaSignDataResponse> =
         api.signData(
             request = request,
             authChallenge = authChallenge,
             mdvmToken = mdvmToken,
             rwscaAccountId = rwscaAccountId,
-            rwscaPinSessionToken = rwscaPinSessionToken,
         ).toRwscaApiResult()
 }
 
@@ -296,11 +297,13 @@ internal class DoubleSigningRwscaApiClientImpl(private val api: DoubleSigningRws
         ).toRwscaApiResult()
 
     override suspend fun startPinSession(
+        request: RwscaStartPinSessionRequest,
         authChallenge: String,
         mdvmToken: String,
         rwscaAccountId: String
     ): RwscaApiResult<RwscaStartPinSessionResponse> =
         api.startPinSession(
+            request = request,
             authChallenge = authChallenge,
             mdvmToken = mdvmToken,
             rwscaAccountId = rwscaAccountId,

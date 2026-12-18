@@ -20,16 +20,11 @@ import eu.europa.ec.commonfeature.ui.request.model.RequestDocumentItemUi
 import eu.europa.ec.corelogic.di.AppCoroutineScope
 import eu.europa.ec.corelogic.di.closePresentationScope
 import eu.europa.ec.presentationfeature.interactor.PresentationDocumentSubmissionPartialState
-import eu.europa.ec.presentationfeature.interactor.PresentationRequestInteractor
 import eu.europa.ec.presentationfeature.interactor.PresentationRejectionPartialState
+import eu.europa.ec.presentationfeature.interactor.PresentationRequestInteractor
 import eu.europa.ec.presentationfeature.interactor.PresentationRequestInteractorPartialState
 import eu.europa.ec.presentationfeature.interactor.PresentationRequestProcessPartialState
 import eu.europa.ec.presentationfeature.interactor.RequestRejectionReason
-import org.sprind.wallet.presentationfeature.error.BlockingErrorReason
-import org.sprind.wallet.presentationfeature.error.PresentationErrorUiConfig
-import org.sprind.wallet.presentationfeature.error.presentationErrorRoute
-import org.sprind.wallet.presentationfeature.interactor.PidDeletionInteractor
-import org.sprind.wallet.commonfeature.interactor.DocumentDeletionPartialState
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import eu.europa.ec.uilogic.component.content.ContentHeaderConfig
@@ -50,14 +45,23 @@ import org.sprind.wallet.analyticslogic.controller.TelemetryConstants
 import org.sprind.wallet.authenticationlogic.model.RwscaError
 import org.sprind.wallet.businesslogic.model.UserPin
 import org.sprind.wallet.businesslogic.util.SpanAttributes
+import org.sprind.wallet.commonfeature.interactor.DocumentDeletionPartialState
+import org.sprind.wallet.corelogic.model.ProviderInfo
+import org.sprind.wallet.corelogic.presentationerror.PresentationError
 import org.sprind.wallet.networklogic.connectivity.ConnectivityChecker
 import org.sprind.wallet.networklogic.rwsca.model.error.RwscaErrorType
+import org.sprind.wallet.presentationfeature.error.BlockingErrorReason
+import org.sprind.wallet.presentationfeature.error.PresentationErrorUiConfig
+import org.sprind.wallet.presentationfeature.error.presentationErrorRoute
+import org.sprind.wallet.presentationfeature.interactor.PidDeletionInteractor
+import org.sprind.wallet.presentationfeature.wrongPinMessage
 import org.sprind.wallet.uilogic.component.cleared
 import org.sprind.wallet.uilogic.component.dialog.offlineErrorDialogConfig
 import org.sprind.wallet.uilogic.extension.isSafeRedirectLink
-import org.sprind.wallet.corelogic.presentationerror.PresentationError
+import java.net.URI
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 
@@ -80,6 +84,12 @@ class PresentationRequestViewModel(
     private var isNavigatingToPresentationContinuation = false
     private var isPresentationStopped = false
 
+    /** The PID must be re-issued with the refresh token before the request can be answered. */
+    private var pidRefreshPending = false
+
+    /** The PIN session opened for the PID refresh may also sign the presentation. */
+    private var pinSessionReusable = false
+
     private val requestUriConfig: RequestUriConfig by lazy {
         uiSerializer.fromBase64(
             requestUriConfigRaw,
@@ -88,20 +98,54 @@ class PresentationRequestViewModel(
         ) ?: throw RuntimeException("RequestUriConfig:: is Missing or invalid")
     }
 
-    override fun onStickyButtonPressed() {
-        if (shouldEnterWalletPin()) {
-            setEvent(Event.ShowPinView)
-        } else {
-            runWhenOnline(action = ::navigateToPresentationLoading)
+    override fun onStickyButtonPressed() = continueToPresentation()
+
+    override fun onCredentialPreviewContinue() = continueToPresentation()
+
+    private fun continueToPresentation() {
+        when {
+            pidRefreshPending -> setEvent(Event.ShowPinView)
+
+            // Skips canSubmitPin(): every caller passes the CredentialPreview checks first.
+            shouldEnterWalletPin() && pinSessionReusable &&
+                rwscaPinHandler.hasPinSessionValidFor(PIN_SESSION_REUSE_MARGIN) ->
+                runWhenOnline(action = ::presentWithOpenPinSession)
+
+            shouldEnterWalletPin() -> {
+                pinSessionReusable = false
+                setEvent(Event.ShowPinView)
+            }
+
+            else -> runWhenOnline(action = ::navigateToPresentationLoading)
         }
     }
 
-    override fun onCredentialPreviewContinue() {
-        if (shouldEnterWalletPin()) {
-            setEvent(Event.ShowPinView)
+    /** Presents with the PIN session the PID refresh opened, so the PIN is entered only once. */
+    private fun presentWithOpenPinSession() {
+        pinSessionReusable = false
+        setState { copy(isLoading = true) }
+        viewModelJob?.cancel()
+        viewModelJob = viewModelScope.launch { presentWithPinSession() }
+    }
+
+    override fun getContinueActionForStep(step: RequestScreenStep): () -> Unit =
+        if (step == RequestScreenStep.Initial && pidRefreshPending) {
+            // Nothing to preview before the refresh: go on to the PIN, as from the preview.
+            super.getContinueActionForStep(RequestScreenStep.CredentialPreview)
         } else {
-            runWhenOnline(action = ::navigateToPresentationLoading)
+            super.getContinueActionForStep(step)
         }
+
+    override fun handleEvents(event: Event) {
+        if (event is Event.OnBackPressed && pidRefreshPending) {
+            // Leaving mid-refresh would cancel it and drop the PIN session it signs with.
+            if (viewState.value.isLoading) return
+            if (viewState.value.currentStep == RequestScreenStep.EnterPin) {
+                moveToStep(RequestScreenStep.Initial)
+                return
+            }
+        }
+        super.handleEvents(event)
     }
 
     /**
@@ -164,69 +208,106 @@ class PresentationRequestViewModel(
         presentationRequestInteractor.setConfig(requestUriConfig)
 
         viewModelJob = viewModelScope.launch {
-            presentationRequestInteractor.getRequestDocuments().collect { response ->
-                when (response) {
-                    is PresentationRequestInteractorPartialState.Failure -> {
-                        showRequestLoadError(response.error)
+            presentationRequestInteractor.getRequestDocuments().collect(::handleRequestState)
+        }
+    }
+
+    private fun handleRequestState(response: PresentationRequestInteractorPartialState) {
+        when (response) {
+            is PresentationRequestInteractorPartialState.Failure -> {
+                // This collector also sees the verifier's answer after the hand-off to the loading
+                // screen, which then follows a redirect the verifier asks for.
+                if (isNavigatingToPresentationContinuation && response.error.rejectionRedirect() != null) return
+                showRequestLoadError(response.error)
+            }
+
+            is PresentationRequestInteractorPartialState.Success -> {
+                updateData(response.requestDocuments)
+                val claimItems = sortByPriority(response.requestDocuments)
+                showRequest(
+                    verifierName = response.verifierName,
+                    purpose = response.purpose,
+                    reportUri = response.reportUri,
+                    supportUri = response.supportUri,
+                    serviceProviderUri = response.serviceProviderUri,
+                    relyingParty = response.relyingParty,
+                    claimItems = claimItems,
+                )
+            }
+
+            is PresentationRequestInteractorPartialState.PidRefreshRequired -> {
+                pidRefreshPending = true
+                showRequest(
+                    verifierName = response.verifierName,
+                    purpose = response.purpose,
+                    reportUri = response.reportUri,
+                    supportUri = response.supportUri,
+                    serviceProviderUri = response.serviceProviderUri,
+                    relyingParty = response.relyingParty,
+                    claimItems = emptyList(),
+                )
+            }
+
+            is PresentationRequestInteractorPartialState.Disconnect -> {
+                setEvent(Event.Pop)
+            }
+
+            // Only returned by refreshPidAndRematch(), which handles it itself.
+            is PresentationRequestInteractorPartialState.PidRefreshFailed -> showPidRefreshFailed()
+
+            is PresentationRequestInteractorPartialState.NoData -> {
+                declineUnmatchedRequest { _, traceId ->
+                    val reason = if (response.missingPid) {
+                        BlockingErrorReason.MISSING_PID
+                    } else {
+                        BlockingErrorReason.MISSING_CREDENTIAL
                     }
-
-                    is PresentationRequestInteractorPartialState.Success -> {
-                        updateData(response.requestDocuments)
-
-                        val updatedHeaderConfig = viewState.value.headerConfig.copy(
-                            title = resourceProvider.getString(R.string.pid_presentation_rp_info_title),
-                            subTitle = response.verifierName,
+                    doNavigation(
+                        NavigationType.PushRoute(
+                            presentationErrorRoute(reason = reason, traceId = traceId)
                         )
-
-                        setState {
-                            val claimItems = sortByPriority(response.requestDocuments)
-                            val claimItemLabels = claimItems.map {
-                                it.withoutDetailLabel
-                            }.distinct()
-                            copy(
-                                isLoading = false,
-                                error = null,
-                                headerConfig = updatedHeaderConfig,
-                                claimItems = claimItems,
-                                claimItemLabels = claimItemLabels,
-                                onContinueAction = getContinueActionForStep(RequestScreenStep.Initial),
-                                verifierName = response.verifierName,
-                                purpose = response.purpose,
-                                reportUrl = response.reportUri,
-                                supportUrl = response.supportUri,
-                                serviceProviderUrl = response.serviceProviderUri,
-                            )
-                        }
-                    }
-
-                    is PresentationRequestInteractorPartialState.Disconnect -> {
-                        setEvent(Event.Pop)
-                    }
-
-                    is PresentationRequestInteractorPartialState.NoData -> {
-                        declineUnmatchedRequest { _, traceId ->
-                            val reason = if (response.missingPid) {
-                                BlockingErrorReason.MISSING_PID
-                            } else {
-                                BlockingErrorReason.MISSING_CREDENTIAL
-                            }
-                            doNavigation(
-                                NavigationType.PushRoute(
-                                    presentationErrorRoute(reason = reason, traceId = traceId)
-                                )
-                            )
-                        }
-                    }
-
-                    is PresentationRequestInteractorPartialState.Unsatisfiable -> {
-                        declineUnmatchedRequest(::showUnsatisfiableRequestError)
-                    }
-
-                    is PresentationRequestInteractorPartialState.Rejected -> {
-                        rejectOnUsersBehalf(response)
-                    }
+                    )
                 }
             }
+
+            is PresentationRequestInteractorPartialState.Unsatisfiable -> {
+                declineUnmatchedRequest(::showUnsatisfiableRequestError)
+            }
+
+            is PresentationRequestInteractorPartialState.Rejected -> {
+                rejectOnUsersBehalf(response)
+            }
+        }
+    }
+
+    private fun showRequest(
+        verifierName: String?,
+        purpose: String?,
+        reportUri: String?,
+        supportUri: String?,
+        serviceProviderUri: String?,
+        relyingParty: ProviderInfo?,
+        claimItems: List<RequestDocumentClaim>,
+    ) {
+        val updatedHeaderConfig = viewState.value.headerConfig.copy(
+            title = resourceProvider.getString(R.string.pid_presentation_rp_info_title),
+            subTitle = verifierName,
+        )
+        setState {
+            copy(
+                isLoading = false,
+                error = null,
+                headerConfig = updatedHeaderConfig,
+                claimItems = claimItems,
+                claimItemLabels = claimItems.map { it.withoutDetailLabel }.distinct(),
+                onContinueAction = getContinueActionForStep(RequestScreenStep.Initial),
+                verifierName = verifierName,
+                purpose = purpose,
+                reportUrl = reportUri,
+                supportUrl = supportUri,
+                serviceProviderUrl = serviceProviderUri,
+                relyingParty = relyingParty,
+            )
         }
     }
 
@@ -337,7 +418,11 @@ class PresentationRequestViewModel(
                 title = resourceProvider.getString(R.string.pid_presentation_wallet_pin_entry_title),
                 subTitle = null,
                 purposeText = null,
-                description = null,
+                description = if (pidRefreshPending) {
+                    resourceProvider.getString(R.string.pid_refresh_presentation_pin_entry_paragraph)
+                } else {
+                    null
+                },
             )
 
             is RequestScreenStep.TemporaryPinBlocked -> current.copy(
@@ -362,9 +447,84 @@ class PresentationRequestViewModel(
             return
         }
 
+        if (pidRefreshPending) {
+            refreshPidAndRematch()
+        } else {
+            presentWithPinSession()
+        }
+    }
+
+    /**
+     * Re-issues the PID with the PIN session just opened, then shows what the request asks for.
+     * A failed refresh falls back to adding the PID with the eID card.
+     */
+    private suspend fun refreshPidAndRematch() {
+        setState { copy(loadingText = resourceProvider.getString(R.string.pid_refresh_loading)) }
+        val state = try {
+            presentationRequestInteractor.refreshPidAndRematch()
+        } finally {
+            setState { copy(loadingText = null) }
+        }
+        if (state is PresentationRequestInteractorPartialState.PidRefreshFailed) {
+            rwscaPinHandler.clearPinSession()
+            showPidRefreshFailed()
+            return
+        }
+        pidRefreshPending = false
+        when (state) {
+            is PresentationRequestInteractorPartialState.Success -> {
+                pinSessionReusable = true
+                handleRequestState(state)
+                moveToStep(RequestScreenStep.CredentialPreview)
+            }
+
+            is PresentationRequestInteractorPartialState.Failure -> {
+                rwscaPinHandler.clearPinSession()
+                showPresentationError(
+                    error = state.error,
+                    onRetry = null,
+                    onDismiss = {
+                        setEvent(Event.DismissError)
+                        onRequestDeclined()
+                    },
+                )
+            }
+
+            else -> {
+                rwscaPinHandler.clearPinSession()
+                handleRequestState(state)
+            }
+        }
+    }
+
+    /** A refresh that may succeed on another try: the PIN is asked for again. */
+    private fun showPidRefreshFailed() {
+        setState {
+            copy(
+                isLoading = false,
+                pinState = pinState.cleared(),
+                errorDialog = GenericErrorDialogConfig(
+                    titleRes = R.string.global_error_title,
+                    bodyTextRes = R.string.global_error_paragraph,
+                    traceId = telemetry.currentTraceId(),
+                    primaryButtonTextRes = R.string.global_error_prim_button,
+                    onDismiss = { setEvent(Event.DismissError) },
+                    onPrimaryButtonClick = { setEvent(Event.DismissError) },
+                ),
+            )
+        }
+    }
+
+    private suspend fun presentWithPinSession() {
         presentationRequestInteractor.processRequest().collect {
             when (it) {
                 is PresentationRequestProcessPartialState.Failure -> {
+                    val redirectUri = it.error.rejectionRedirect()
+                    if (redirectUri != null) {
+                        // After a biometric unlock the loading screen follows it.
+                        if (!isNavigatingToPresentationContinuation) followRedirectAfterRejection(redirectUri)
+                        return@collect
+                    }
                     rwscaPinHandler.clearPinSession()
                     telemetry.endSpan(TelemetryConstants.PRESENTATION)
                     // WD-4273: no retry after a failed dispatch to the verifier.
@@ -430,6 +590,19 @@ class PresentationRequestViewModel(
     }
 
 
+    /**
+     * The verifier rejected the response but still asked to send the user to [uri] (WD-5480): leave
+     * for it as after a successful presentation, without the error dialog. The rejection is
+     * already in the activity log. The credentials were sent, so their batch is refreshed first.
+     */
+    private suspend fun followRedirectAfterRejection(uri: URI) {
+        isNavigatingToPresentationContinuation = true
+        telemetry.endSpan(TelemetryConstants.PRESENTATION)
+        refreshBatchBeforeLeaving(isDynamicIssuance = false)
+        doNavigation(NavigationType.Deeplink(link = uri.toString(), routeToPop = null))
+        navigateToDashboard()
+    }
+
     private fun handlePinSessionFailure(result: StartPinSessionResult.Failure) {
         // TODO(WD-2773): Improve error handling and recovery.
         rwscaPinHandler.clearPinSession()
@@ -442,7 +615,7 @@ class PresentationRequestViewModel(
                     isLoading = false,
                     error = null,
                     pinState = pinState.cleared(
-                        supportingText = resourceProvider.getString(R.string.pid_presentation_wallet_pin_entry_error_wrong_pin),
+                        supportingText = resourceProvider.wrongPinMessage(error.serverResponse?.tryCounter),
                     ),
                 )
             }
@@ -605,7 +778,7 @@ class PresentationRequestViewModel(
                         isLoading = false,
                         error = null,
                         pinState = pinState.cleared(
-                            supportingText = resourceProvider.getString(R.string.pid_presentation_wallet_pin_entry_error_wrong_pin),
+                            supportingText = resourceProvider.wrongPinMessage(result.triesRemaining),
                         ),
                     )
                 }
@@ -978,3 +1151,9 @@ class PresentationRequestViewModel(
         return true
     }
 }
+
+/** Below this remaining validity the refresh's PIN session is not reused for the presentation. */
+private val PIN_SESSION_REUSE_MARGIN = 30.seconds
+
+/** Where a verifier that rejected the response asked to send the user, if it did (WD-5480). */
+private fun PresentationError.rejectionRedirect(): URI? = (this as? PresentationError.RelyingPartySide)?.redirectUri

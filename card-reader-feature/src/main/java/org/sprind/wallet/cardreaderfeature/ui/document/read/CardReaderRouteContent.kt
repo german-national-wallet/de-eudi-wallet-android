@@ -33,16 +33,19 @@ import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.uilogic.component.AppIcons
 import eu.europa.ec.uilogic.component.utils.SPACING_MEDIUM
 import eu.europa.ec.uilogic.component.wrap.WrapImage
+import org.sprind.wallet.cardreaderfeature.domain.CardReaderFlowType
 import org.sprind.wallet.cardreaderfeature.domain.CardReaderRoute
 import org.sprind.wallet.cardreaderfeature.domain.isNfcPrompt
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.CanBottomSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.CardPinLetterInfoSheetContent
-import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.CredentialAttributesSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.EidFunctionInfoSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.NewPinInfoSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.NoKnownPinFindTownHallBottomSheetContent
+import org.sprind.wallet.cardreaderfeature.ui.document.bottomsheet.OneTimePinInfoSheetContent
 import org.sprind.wallet.cardreaderfeature.ui.document.can.CanSuccessView
+import org.sprind.wallet.cardreaderfeature.ui.document.can.EidBlockedView
 import org.sprind.wallet.cardreaderfeature.ui.document.can.EidPinBlockedView
+import org.sprind.wallet.cardreaderfeature.ui.document.can.LastTryPinView
 import org.sprind.wallet.cardreaderfeature.ui.document.consent.ConsentView
 import org.sprind.wallet.cardreaderfeature.ui.document.issuance.IssuanceConsentView
 import org.sprind.wallet.cardreaderfeature.ui.document.newpin.NewPinSetInfoView
@@ -161,7 +164,30 @@ internal fun CardReaderRouteScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        CardReaderRoute.ENTER_PUK -> Unit // TODO WD-4778 a blocked PIN is not unblocked in this app.
+        CardReaderRoute.LAST_TRY_PIN -> {
+            LastTryPinView(modifier = Modifier.fillMaxSize(), flowType = state.activeFlowType)
+            val sheetConfig = state.bottomSheetConfig(bottomSheetState, onEventSend)
+            ReadCardBottomSheet(sheetConfig) {
+                when (state.activeFlowType) {
+                    CardReaderFlowType.ISSUANCE -> CardPinLetterInfoSheetContent(
+                        onSetCardPinClick = { onEventSend(Event.TransportPinLetter) },
+                        onCloseClick = sheetConfig.onBottomSheetDismissRequest,
+                    )
+
+                    CardReaderFlowType.CHANGE_PIN -> OneTimePinInfoSheetContent(
+                        onSearchCitizenOfficeClick = {
+                            onEventSend(Event.OnSearchCitizenOfficeButtonClick(locale))
+                        },
+                        onCloseClick = sheetConfig.onBottomSheetDismissRequest,
+                    )
+                }
+            }
+        }
+
+        CardReaderRoute.EID_BLOCKED -> EidBlockedView(
+            modifier = Modifier.fillMaxSize(),
+            flowType = state.activeFlowType,
+        )
 
         CardReaderRoute.ENTER_TRANSPORT_PIN -> {
             CodeEntryBody(
@@ -285,15 +311,8 @@ internal fun CardReaderRouteScreen(
                 modifier = Modifier.fillMaxSize().padding(top = SPACING_MEDIUM.dp),
                 issuerName = state.pidProvider?.name
                     ?: stringResource(R.string.__variable_text_pid_service_provider_var_issuer_name),
-                onShowCredentialDataClick = { onEventSend(Event.OnCredentialDetailsClick) },
                 onIssuerClick = { onEventSend(Event.OnIssuerInformationClick) },
             )
-            ReadCardBottomSheet(state.bottomSheetConfig(bottomSheetState, onEventSend)) {
-                CredentialAttributesSheetContent(
-                    attributes = state.issuedCredentialAttributes,
-                    onCloseClick = { onEventSend(UpdateBottomSheetState(isOpen = false)) },
-                )
-            }
         }
 
         else -> error("Unhandled non-NFC card reader route: $route")

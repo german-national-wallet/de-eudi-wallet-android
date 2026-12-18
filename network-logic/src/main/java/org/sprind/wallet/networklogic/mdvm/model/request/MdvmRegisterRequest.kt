@@ -25,7 +25,8 @@ data class MdvmRegisterRequest(
     val wi_android_key_attestation: List<String>,
     // Empty until the backend makes this field optional; remove then.
     val pap_playintegrity_attestation: String,
-    // Both or neither: the key the challenge was issued under and the app's answer.
+    // Only from a RASP-protected build.
     val wi_rasp_symk_kid: String? = null,
-    val wi_rasp_response: String? = null,
+    // Always sent, empty without an answer: no default, or the JSON would omit it.
+    val wi_rasp_response: String,
 )

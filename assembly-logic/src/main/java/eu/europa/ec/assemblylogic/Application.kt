@@ -21,9 +21,11 @@ import android.widget.Toast
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import eu.europa.ec.assemblylogic.di.setupKoin
 import eu.europa.ec.authenticationlogic.provider.TakIdProvider
+import eu.europa.ec.businesslogic.controller.log.LogController
 import eu.europa.ec.resourceslogic.R
 import org.sprind.wallet.businesslogic.controller.storage.StorageController
 import org.sprind.wallet.corelogic.platformauth.PlatformAuthInvariant
+import org.sprind.wallet.corelogic.storage.deleteLegacyDpopMetadata
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +40,7 @@ class Application : Application() {
     private val platformAuthInvariant: PlatformAuthInvariant by inject()
     private val takIdProvider: TakIdProvider by inject()
     private val telemetry: Telemetry by inject()
+    private val logController: LogController by inject()
     private val appJob = SupervisorJob()
     private val handler = CoroutineExceptionHandler { _, t ->
         //TODO to have a proper handling
@@ -61,6 +64,7 @@ class Application : Application() {
             Toast.makeText(this, R.string.clear_app_data_success, Toast.LENGTH_LONG).show()
             storageController.wipeAppData()
         }
+        deleteLegacyDpopMetadata(noBackupFilesDir, logController)
         // OpenTelemetry RUM registers a process lifecycle observer, which is only allowed on
         // the main thread. Resolve it here so that the first user of the HTTP stack (which may
         // be the FCM service, on a Firebase worker thread) finds it already created.

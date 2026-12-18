@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  ~ Copyright (c) 2026 European Commission
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
+<!--
+  Dev release builds (dev debug builds use devDebug): as main, but for the CRL host of the MDVM test PKI.
+  -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+
+    <!--
+      The MDVM PKI serves the CRL of the backend's response signing certificate over plain http
+      only, which is fine as the CRL is signed. The app downloads nothing else from this host.
+      -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">dev.mdvm-crl.example.invalid</domain>
+    </domain-config>
+</network-security-config>

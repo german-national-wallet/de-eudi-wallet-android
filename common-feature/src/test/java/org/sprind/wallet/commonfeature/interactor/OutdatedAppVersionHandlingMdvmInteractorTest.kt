@@ -20,8 +20,7 @@ import eu.europa.ec.testlogic.extension.runTest
 import eu.europa.ec.testlogic.rule.CoroutineTestRule
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +29,7 @@ import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.whenever
 import org.sprind.wallet.authenticationlogic.model.MdvmRegistration
 import org.sprind.wallet.authenticationlogic.model.toMdvmError
+import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedBlock
 import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedStoreImpl
 import org.sprind.wallet.networklogic.common.model.ApiResult
 import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorResponse
@@ -50,7 +50,7 @@ class OutdatedAppVersionHandlingMdvmInteractorTest {
     private val appVersionOutdatedStore = AppVersionOutdatedStoreImpl()
 
     private val outdatedAppVersionError =
-        MdvmErrorResponse(code = MdvmErrorType.OUTDATED_APP_VERSION.code).toMdvmError()
+        MdvmErrorResponse(code = MdvmErrorType.OUTDATED_APP_VERSION.code, traceId = "trace-1").toMdvmError()
 
     private val otherError = MdvmErrorResponse(code = "OTHER_ERROR").toMdvmError()
 
@@ -66,14 +66,17 @@ class OutdatedAppVersionHandlingMdvmInteractorTest {
     }
 
     @Test
-    fun `marks the app version outdated when delegate returns OUTDATED_APP_VERSION`() = coroutineRule.runTest {
+    fun `marks the app version outdated, with error code and trace ID, when delegate returns OUTDATED_APP_VERSION`() = coroutineRule.runTest {
         val result = ApiResult.Failure(outdatedAppVersionError)
         whenever(delegate.mdvmRegistration(forceRenewal = true)).thenReturn(result)
 
         val actual = subject.mdvmRegistration(forceRenewal = true)
 
         assertEquals(result, actual)
-        assertTrue(appVersionOutdatedStore.outdatedFlow.value)
+        assertEquals(
+            AppVersionOutdatedBlock(errorCode = "OUTDATED_APP_VERSION", traceId = "trace-1"),
+            appVersionOutdatedStore.blockFlow.value,
+        )
     }
 
     @Test
@@ -84,7 +87,7 @@ class OutdatedAppVersionHandlingMdvmInteractorTest {
         val actual = subject.mdvmRegistration()
 
         assertEquals(result, actual)
-        assertFalse(appVersionOutdatedStore.outdatedFlow.value)
+        assertNull(appVersionOutdatedStore.blockFlow.value)
     }
 
     @Test
@@ -101,6 +104,6 @@ class OutdatedAppVersionHandlingMdvmInteractorTest {
         val actual = subject.mdvmRegistration()
 
         assertEquals(result, actual)
-        assertFalse(appVersionOutdatedStore.outdatedFlow.value)
+        assertNull(appVersionOutdatedStore.blockFlow.value)
     }
 }

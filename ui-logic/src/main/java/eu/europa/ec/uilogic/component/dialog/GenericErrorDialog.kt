@@ -16,7 +16,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -26,6 +30,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
+import kotlinx.coroutines.delay
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.resourceslogic.provider.markdownToAnnotatedString
 import eu.europa.ec.resourceslogic.theme.values.ThemeColors
@@ -52,10 +57,21 @@ import org.sprind.wallet.uilogic.component.dialog.ErrorSupportActions
 import org.sprind.wallet.uilogic.component.dialog.ErrorSupportButtons
 import org.sprind.wallet.uilogic.component.dialog.LocalErrorSupportActions
 import org.sprind.wallet.uilogic.component.dialog.TechnicalErrorDetails
+import org.sprind.wallet.uilogic.component.dialog.TimeLeft
 import org.sprind.wallet.uilogic.component.dialog.forTrace
+import org.sprind.wallet.uilogic.component.dialog.formatTimeLeft
+import org.sprind.wallet.uilogic.component.dialog.secondsLeft
+import org.sprind.wallet.uilogic.component.dialog.untilNextTick
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /**
- * @property bodyTextArgs Format arguments for [bodyTextRes], for a body with placeholders.
+ * @property bodyTextArgs Format arguments for [bodyTextRes], for a body with placeholders. A
+ * [TimeLeft] is shown as the time left (`m:ss`), counting down while the dialog is up.
+ * @property primaryButtonEnabledAt Keeps the primary button disabled until then, as in the
+ * rate-limit dialog.
  */
 data class GenericErrorDialogConfig(
     val titleRes: Int,
@@ -67,6 +83,7 @@ data class GenericErrorDialogConfig(
     val primaryButtonTextRes: Int? = null,
     val onPrimaryButtonClick: () -> Unit = {},
     val primaryButtonOpensExternalLink: Boolean = false,
+    val primaryButtonEnabledAt: Instant? = null,
     val secondaryButtonTextRes: Int? = null,
     val onSecondaryButtonClick: () -> Unit = {},
     val tertiaryButtonTextRes: Int? = null,
@@ -101,8 +118,12 @@ fun GenericErrorDialog(
         bodyText = if (config.bodyTextArgs.isEmpty()) {
             stringResource(bodyTextRes)
         } else {
-            stringResource(bodyTextRes, *config.bodyTextArgs.toTypedArray())
+            val timeLeft = config.bodyTextArgs.filterIsInstance<TimeLeft>().firstOrNull()
+                ?.let { formatTimeLeft(rememberSecondsLeft(it.until)) }
+            val args = config.bodyTextArgs.map { arg -> if (arg is TimeLeft) checkNotNull(timeLeft) else arg }
+            stringResource(bodyTextRes, *args.toTypedArray())
         }.markdownToAnnotatedString(),
+        primaryButtonEnabled = config.primaryButtonEnabledAt?.let { rememberSecondsLeft(it) == 0 } ?: true,
         primaryButtonText = config.primaryButtonTextRes?.let { stringResource(it) },
         secondaryButtonText = config.secondaryButtonTextRes?.let { stringResource(it) },
         tertiaryButtonText = config.tertiaryButtonTextRes?.let { stringResource(it) },
@@ -115,6 +136,7 @@ private fun GenericErrorDialog(
     errorSupport: ErrorSupport?,
     title: String,
     bodyText: AnnotatedString,
+    primaryButtonEnabled: Boolean,
     primaryButtonText: String?,
     secondaryButtonText: String?,
     tertiaryButtonText: String?,
@@ -197,6 +219,7 @@ private fun GenericErrorDialog(
                             DialogButton(
                                 text = it,
                                 type = ButtonType.PRIMARY,
+                                enabled = primaryButtonEnabled,
                                 onClick = config.onPrimaryButtonClick,
                                 opensExternalLink = config.primaryButtonOpensExternalLink,
                             )
@@ -231,11 +254,12 @@ internal fun DialogButton(
     type: ButtonType,
     onClick: () -> Unit,
     opensExternalLink: Boolean = false,
+    enabled: Boolean = true,
 ) {
-    val color = if (type == ButtonType.PRIMARY) {
-        ThemeColors.onPrimaryButton
-    } else {
-        ThemeColors.onSecondaryButton
+    val color = when {
+        type != ButtonType.PRIMARY -> ThemeColors.onSecondaryButton
+        enabled -> ThemeColors.onPrimaryButton
+        else -> ThemeColors.onDisabledPrimaryButton
     }
     val textConfig = TextConfig(
         style = if (type == ButtonType.PRIMARY) {
@@ -247,7 +271,7 @@ internal fun DialogButton(
     )
     WrapButton(
         modifier = Modifier.fillMaxWidth(),
-        buttonConfig = ButtonConfig(type = type, onClick = onClick),
+        buttonConfig = ButtonConfig(type = type, enabled = enabled, onClick = onClick),
     ) {
         if (opensExternalLink) {
             TextAndIcon(
@@ -262,6 +286,25 @@ internal fun DialogButton(
             WrapText(text = text, textConfig = textConfig)
         }
     }
+}
+
+/**
+ * The whole seconds left until [until] ([secondsLeft]), updated as they count down; 0 once the wait
+ * is over. The state changes only when the number does ([untilNextTick]).
+ */
+@Composable
+private fun rememberSecondsLeft(until: Instant): Int {
+    var secondsLeft by remember(until) { mutableIntStateOf(until.secondsLeft(Clock.System.now())) }
+    LaunchedEffect(until) {
+        while (true) {
+            val now = Clock.System.now()
+            secondsLeft = until.secondsLeft(now)
+            val untilNextTick = until.untilNextTick(now)
+            if (untilNextTick == Duration.ZERO) break
+            delay(untilNextTick)
+        }
+    }
+    return secondsLeft
 }
 
 private const val DIALOG_CORNER_RADIUS = 28
@@ -293,6 +336,7 @@ private fun GenericErrorDialogWithSupportActionsPreview() {
     CompositionLocalProvider(
         LocalErrorSupportActions provides ErrorSupportActions(
             supportFormUri = { "https://example.invalid/form?trace_id=$it".toUri() },
+            openSupportForm = {},
             sendDiagnosticReport = {},
         )
     ) {
@@ -349,6 +393,26 @@ private fun GenericErrorDialogNoInternetPreview() {
         )
     }
 }
+
+@ThemeModeWithGermanAndEnglishPreviews
+@Composable
+private fun GenericErrorDialogRetryCountdownPreview() {
+    val retryAt = remember { Clock.System.now() + PREVIEW_COUNTDOWN_SECONDS.seconds }
+    PreviewTheme {
+        GenericErrorDialog(
+            config = GenericErrorDialogConfig(
+                titleRes = R.string.global_server_busy_title,
+                bodyTextRes = R.string.global_timeout_too_many_requests_paragraph_dev,
+                bodyTextArgs = listOf(TimeLeft(until = retryAt)),
+                primaryButtonTextRes = R.string.global_timeout_slow_internet_error_prim_button,
+                primaryButtonEnabledAt = retryAt,
+                secondaryButtonTextRes = R.string.global_cancel_button,
+            )
+        )
+    }
+}
+
+private const val PREVIEW_COUNTDOWN_SECONDS = 10
 
 /** Large font scale so the content overflows: it scrolls and shows the bottom fade. */
 @Preview(name = "Overflowing content", showBackground = true, fontScale = 2f, locale = "de")

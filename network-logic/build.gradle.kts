@@ -18,7 +18,6 @@ import com.android.build.api.dsl.LibraryExtension
 import project.convention.logic.config.LibraryModule
 import project.convention.logic.kover.KoverExclusionRules
 import project.convention.logic.kover.excludeFromKoverReport
-import java.util.Properties
 
 plugins {
     id("project.android.library")
@@ -38,6 +37,9 @@ dependencies {
 
     api(libs.retrofit.core)
     implementation(libs.httpMessageSignatures)
+    implementation(libs.nimbus.jose.jwt)
+    implementation(libs.structuredFields)
+    implementation(libs.bouncy.castle.prov)
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.android)
     implementation(libs.ktor.client.logging)
@@ -50,6 +52,7 @@ dependencies {
 
     testImplementation(project(LibraryModule.TestLogic.path))
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.bouncy.castle.pkix)
 }
 
 excludeFromKoverReport(

@@ -19,6 +19,7 @@ package org.sprind.wallet.networklogic.mdvm.api
 import eu.europa.ec.networklogic.di.WalletBackend
 import okhttp3.OkHttpClient
 import org.sprind.wallet.networklogic.common.HttpMessageSigningInterceptor
+import org.sprind.wallet.networklogic.common.SignedResponse
 import org.sprind.wallet.networklogic.mdvm.model.MdvmApiResult
 import org.sprind.wallet.networklogic.mdvm.model.request.MdvmChallengeRequest
 import org.sprind.wallet.networklogic.mdvm.model.request.MdvmRegisterRequest
@@ -104,6 +105,7 @@ interface DoubleSigningMdvmApi {
             HEADER_SKIP_INTEGRITY_CHECKS,
         )
     }
+    @SignedResponse("mdvm-resp-sig")
     @POST("/v1/mdvm/android/renewal")
     suspend fun renewal(
         @Body request: MdvmRenewalRequest,

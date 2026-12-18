@@ -18,6 +18,7 @@ package org.sprind.wallet.commonfeature.interactor
 
 import org.sprind.wallet.authenticationlogic.model.MdvmRegistration
 import org.sprind.wallet.authenticationlogic.model.MdvmResult
+import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedBlock
 import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedStore
 import org.sprind.wallet.networklogic.common.model.ApiResult
 import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorType
@@ -29,7 +30,9 @@ internal class OutdatedAppVersionHandlingMdvmInteractor(
     override suspend fun mdvmRegistration(forceRenewal: Boolean): MdvmResult<MdvmRegistration> =
         delegate.mdvmRegistration(forceRenewal).also { result ->
             if (result is ApiResult.Failure && result.error.type == MdvmErrorType.OUTDATED_APP_VERSION) {
-                appVersionOutdatedStore.markOutdated()
+                appVersionOutdatedStore.markOutdated(
+                    AppVersionOutdatedBlock(errorCode = result.error.code, traceId = result.error.traceId)
+                )
             }
         }
 }

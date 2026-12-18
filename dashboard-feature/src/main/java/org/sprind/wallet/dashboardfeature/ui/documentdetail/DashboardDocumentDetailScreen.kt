@@ -165,6 +165,7 @@ private fun MainScreen(
         ) {
             DetailTopItems(
                 docId = state.docId,
+                canRefreshPid = state.canRefreshPid,
                 texts = detailTexts,
                 onEventSend = onEventSend,
             )
@@ -223,10 +224,18 @@ private fun topBarConfig(
 @Composable
 private fun DetailTopItems(
     docId: String,
+    canRefreshPid: Boolean,
     texts: DetailScreenTexts,
     onEventSend: (Event) -> Unit,
 ) {
     Column {
+        if (canRefreshPid) {
+            DetailListItem(
+                icon = AppIcons.Renew,
+                text = stringResource(R.string.pid_refresh_button),
+                onClick = { onEventSend(Event.RefreshPidClicked) },
+            )
+        }
         DetailListItem(
             icon = AppIcons.UserBw,
             text = stringResource(texts.personalData),

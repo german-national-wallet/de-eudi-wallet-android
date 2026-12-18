@@ -76,7 +76,7 @@ fun HsmDelayScreen(
                         .padding(padding)
                         .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
-                    Text(stringResource(R.string.hsm_delay_retry_button))
+                    Text(stringResource(R.string.global_error_prim_button))
                 }
             }
         } else {

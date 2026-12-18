@@ -19,6 +19,7 @@ package org.sprind.wallet.commonfeature.interactor
 import org.sprind.wallet.authenticationlogic.model.MdvmError
 import org.sprind.wallet.authenticationlogic.model.MdvmRegistration
 import org.sprind.wallet.authenticationlogic.model.MdvmResult
+import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocation
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.corelogic.revocation.WalletRevocationHandler
 import org.sprind.wallet.networklogic.common.model.ApiResult
@@ -56,7 +57,9 @@ internal class RevocationHandlingMdvmInteractor(
         }
         return delegate.mdvmRegistration(forceRenewal).also { result ->
             if (result is ApiResult.Failure && result.error.type == MdvmErrorType.ACCOUNT_REVOKED) {
-                revocationHandler().lockWallet()
+                revocationHandler().lockWallet(
+                    WalletRevocation(errorCode = result.error.code, traceId = result.error.traceId)
+                )
             }
         }
     }

@@ -312,7 +312,7 @@ private fun OfferedDocuments(
                         data = cardData,
                         footer = {
                             EaaDocumentCardAction(
-                                text = stringResource(R.string.eaa_card_view_data),
+                                text = stringResource(R.string.eaa_issuance_eaa_info_button_view_data),
                                 onClick = { onShowDetails(documentId) },
                             )
                         },
@@ -328,7 +328,7 @@ private fun OfferedDocuments(
                     )
                     EaaDocumentCardAction(
                         modifier = Modifier.padding(horizontal = SPACING_SMALL.dp),
-                        text = stringResource(R.string.eaa_card_view_data),
+                        text = stringResource(R.string.eaa_issuance_eaa_info_button_view_data),
                         onClick = { onShowDetails(documentId) },
                     )
                 }

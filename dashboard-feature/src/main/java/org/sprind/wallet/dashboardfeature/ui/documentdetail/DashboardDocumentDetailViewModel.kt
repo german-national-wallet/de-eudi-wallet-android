@@ -16,6 +16,7 @@ import eu.europa.ec.uilogic.mvi.ViewSideEffect
 import eu.europa.ec.uilogic.mvi.ViewState
 import eu.europa.ec.uilogic.navigation.DashboardScreens
 import eu.europa.ec.uilogic.navigation.IssuanceScreens
+import eu.europa.ec.uilogic.navigation.PresentationScreens
 import eu.europa.ec.uilogic.navigation.helper.generateComposableArguments
 import eu.europa.ec.uilogic.navigation.helper.generateComposableNavigationLink
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
@@ -36,6 +37,7 @@ data class State(
     val physicalDocumentName: String = "",
     val eaaCardData: EaaCardData? = null,
     val isPid: Boolean = false,
+    val canRefreshPid: Boolean = false,
     val showDeleteDialog: Boolean = false,
 ) : ViewState
 
@@ -45,6 +47,7 @@ sealed class Event : ViewEvent {
     data class GoToDocumentDetails(val docId: String) : Event()
     data object GoToIssuerDetails : Event()
     data object GoToActivities : Event()
+    data object RefreshPidClicked : Event()
     data object DeleteClicked : Event()
     data object DeleteDismissed : Event()
     data object DeleteDocument : Event()
@@ -89,6 +92,9 @@ class DashboardDocumentDetailViewModel(
                 Effect.Navigation.OpenActivities(CredentialActivitiesRoute(documentId))
             }
             Event.GoToIssuerDetails -> goToIssuerDetails()
+            Event.RefreshPidClicked -> setEffect {
+                Effect.Navigation.SwitchScreen(PresentationScreens.PidRefresh.screenRoute)
+            }
             Event.OnBackPressed -> setEffect { Effect.Navigation.Pop }
         }
     }
@@ -170,6 +176,7 @@ class DashboardDocumentDetailViewModel(
                                 physicalDocumentName = response.physicalDocumentName,
                                 eaaCardData = response.eaaCardData,
                                 isPid = response.isPid,
+                                canRefreshPid = response.canRefreshPid,
                             )
                         }
                     }

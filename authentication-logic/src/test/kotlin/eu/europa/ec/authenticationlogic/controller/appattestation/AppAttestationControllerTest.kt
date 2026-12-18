@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -192,7 +193,8 @@ class AppAttestationControllerTest {
             assertEquals(
                 WalletRegistrationPartialState.Failure(
                     errorCode = "MDVM_KEY_NOT_FOUND",
-                    traceId = null
+                    traceId = null,
+                    mdvmErrorType = MdvmErrorType.MDVM_KEY_NOT_FOUND,
                 ), awaitItem()
             )
             cancelAndIgnoreRemainingEvents()
@@ -300,7 +302,12 @@ class AppAttestationControllerTest {
 
         subject.registerWallet().test {
             assertEquals(
-                WalletRegistrationPartialState.Failure("NO_INTERNET", null, NetworkFailure.Timeout),
+                WalletRegistrationPartialState.Failure(
+                    "NO_INTERNET",
+                    null,
+                    NetworkFailure.Timeout,
+                    MdvmErrorType.NO_INTERNET,
+                ),
                 awaitItem()
             )
             cancelAndIgnoreRemainingEvents()
@@ -430,6 +437,36 @@ class AppAttestationControllerTest {
             cancelAndIgnoreRemainingEvents()
         }
         verifyNoInteractions(walletRevocationConfirmer)
+    }
+
+    @Test
+    fun `generateAttestation passes on the MDVM error type of a failed renewal`() = runTest {
+        stubUpToAttestationServer(
+            WalletAttestationGenerationFromServerResult.Failure("unused", null)
+        )
+        whenever(mdvmAuthContextProvider.getMdvmAuthContext()).thenReturn(
+            ApiResult.Failure(MdvmErrorResponse(code = MdvmErrorType.HSM_UNAVAILABLE.code).toMdvmError())
+        )
+
+        subject.generateAttestation().test {
+            val failure = awaitItem() as WalletAttestationGenerationResult.Failure
+            assertEquals(MdvmErrorType.HSM_UNAVAILABLE, failure.mdvmErrorType)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `generateAttestation leaves the MDVM error type out of a wallet backend failure`() = runTest {
+        stubUpToAttestationServer(
+            WalletAttestationGenerationFromServerResult.Failure(MdvmErrorType.HSM_UNAVAILABLE.code, null)
+        )
+
+        subject.generateAttestation().test {
+            val failure = awaitItem() as WalletAttestationGenerationResult.Failure
+            assertEquals(MdvmErrorType.HSM_UNAVAILABLE.code, failure.errorCode)
+            assertNull(failure.mdvmErrorType)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     private suspend fun stubUpToAttestationServer(result: WalletAttestationGenerationFromServerResult) {

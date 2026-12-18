@@ -2,11 +2,25 @@ package eu.europa.ec.authenticationlogic.controller.appattestation
 
 import app.cash.turbine.test
 import eu.europa.ec.businesslogic.controller.log.LogController
+import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.networklogic.walletbackend.api.WalletApiClient
 import org.sprind.wallet.networklogic.walletbackend.api.SigningWalletApiClient
 import org.sprind.wallet.networklogic.walletbackend.model.response.WalletErrorResponse
 import org.sprind.wallet.networklogic.walletbackend.model.response.WalletChallengeResponse
 import org.sprind.wallet.networklogic.walletbackend.model.response.WalletRegisterResponse
+import org.sprind.wallet.networklogic.walletbackend.model.WalletApiResult
+import org.sprind.wallet.networklogic.walletbackend.model.request.WalletRegisterRequest
+import com.nimbusds.jose.EncryptionMethod
+import com.nimbusds.jose.JOSEObjectType
+import com.nimbusds.jose.JWEAlgorithm
+import com.nimbusds.jose.JWEHeader
+import com.nimbusds.jose.JWEObject
+import com.nimbusds.jose.Payload
+import com.nimbusds.jose.crypto.ECDHEncrypter
+import java.security.KeyFactory
+import java.security.interfaces.ECPublicKey
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
 import eu.europa.ec.testfeature.mockedExceptionWithNoMessage
 import junit.framework.TestCase.assertEquals
 import kotlinx.coroutines.test.runTest
@@ -16,6 +30,9 @@ import org.junit.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import junit.framework.TestCase.assertFalse
+import junit.framework.TestCase.assertTrue
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -42,17 +59,21 @@ class WalletRegistrationControllerTest {
     private lateinit var signingWalletApiClient: SigningWalletApiClient
 
     @Mock
+    private lateinit var telemetry: Telemetry
+
+    @Mock
     private lateinit var mdvmAuthPrvk: PrivateKey
 
     private lateinit var closeable: AutoCloseable
 
     private val subject: WalletRegistrationControllerImpl by lazy {
-        WalletRegistrationControllerImpl(apiClient, logController)
+        WalletRegistrationControllerImpl(apiClient, logController, telemetry)
     }
 
     @Before
     fun before() {
         closeable = MockitoAnnotations.openMocks(this)
+        whenever(telemetry.currentTraceId()).thenReturn(CLIENT_TRACE_ID)
     }
 
     @After
@@ -187,27 +208,25 @@ class WalletRegistrationControllerTest {
     }
 
     @Test
-    fun `getWalletInstanceId - emits Success with wallet instance id on API success`() = runTest {
-        // When
-        val authChallenge = "test_challenge"
-        val mdvmToken = "test_mdvm_token"
+    fun `getWalletInstanceId - emits Success with the decrypted revocation code`() = runTest {
         val walletInstanceId = "test_wallet_instance_id"
-        val walletInstanceRevocationCode = "test_wallet_instance_revocation_code"
-        val response = WalletRegisterResponse(
-            walletInstanceId = walletInstanceId,
-            walletInstanceRevocationCode = walletInstanceRevocationCode
-        )
-        val result = ApiResult.Success(response)
+        stubRegister { request ->
+            ApiResult.Success(
+                WalletRegisterResponse(
+                    walletInstanceId = walletInstanceId,
+                    encryptedWalletInstanceRevocationCode = encryptRevocationCode(
+                        to = request.walletInstanceEncryptionPublicKey.toEcPublicKey(),
+                        PLAIN_REVOCATION_CODE
+                    ),
+                )
+            )
+        }
 
-        whenever(apiClient.signingApi(mdvmAuthPrvk)).thenReturn(signingWalletApiClient)
-        whenever(signingWalletApiClient.register(authChallenge, mdvmToken)).thenReturn(result)
-
-        // Then
-        subject.getWalletInstanceId(authChallenge, mdvmToken, mdvmAuthPrvk).test {
+        subject.getWalletInstanceId(AUTH_CHALLENGE, MDVM_TOKEN, mdvmAuthPrvk).test {
             assertEquals(
                 WalletInstancePartialState.Success(
                     walletInstanceId = walletInstanceId,
-                    walletInstanceRevocationCode = walletInstanceRevocationCode,
+                    walletInstanceRevocationCode = PLAIN_REVOCATION_CODE,
                 ), awaitItem()
             )
             cancelAndIgnoreRemainingEvents()
@@ -224,7 +243,7 @@ class WalletRegistrationControllerTest {
         val result = ApiResult.Failure(response)
 
         whenever(apiClient.signingApi(mdvmAuthPrvk)).thenReturn(signingWalletApiClient)
-        whenever(signingWalletApiClient.register(authChallenge, mdvmToken)).thenReturn(result)
+        whenever(signingWalletApiClient.register(any(), eq(authChallenge), eq(mdvmToken))).thenReturn(result)
 
         // Then
         subject.getWalletInstanceId(authChallenge, mdvmToken, mdvmAuthPrvk).test {
@@ -241,7 +260,7 @@ class WalletRegistrationControllerTest {
         val mdvmToken = "test_mdvm_token"
 
         whenever(apiClient.signingApi(mdvmAuthPrvk)).thenReturn(signingWalletApiClient)
-        whenever(signingWalletApiClient.register(authChallenge, mdvmToken)).thenThrow(mockedExceptionWithNoMessage)
+        whenever(signingWalletApiClient.register(any(), eq(authChallenge), eq(mdvmToken))).thenThrow(mockedExceptionWithNoMessage)
 
         // Then
         subject.getWalletInstanceId(authChallenge, mdvmToken, mdvmAuthPrvk).test {
@@ -250,5 +269,103 @@ class WalletRegistrationControllerTest {
 
             verify(logController).e(any(), eq(mockedExceptionWithNoMessage))
         }
+    }
+
+    @Test
+    fun `getWalletInstanceId - sends an ephemeral P-256 public key as standard Base64 DER`() = runTest {
+        var sentRequest: WalletRegisterRequest? = null
+        stubRegister { request ->
+            sentRequest = request
+            ApiResult.Failure(WalletErrorResponse(errorCode = "errorCode", traceId = "traceId"))
+        }
+
+        subject.getWalletInstanceId(AUTH_CHALLENGE, MDVM_TOKEN, mdvmAuthPrvk).test {
+            awaitItem()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        val publicKey = sentRequest!!.walletInstanceEncryptionPublicKey.toEcPublicKey()
+        // NIST P-256 field size, from FIPS 186-4 D.1.2.3.
+        assertEquals(256, publicKey.params.curve.field.fieldSize)
+        assertEquals(
+            "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+            publicKey.params.order.toString(16),
+        )
+    }
+
+    @Test
+    fun `getWalletInstanceId - emits a decryption Failure when the revocation code arrives unencrypted`() = runTest {
+        // What an old backend, or an intermediary stripping the encryption, would send.
+        stubRegister {
+            ApiResult.Success(
+                WalletRegisterResponse(
+                    walletInstanceId = "test_wallet_instance_id",
+                    encryptedWalletInstanceRevocationCode = PLAIN_REVOCATION_CODE,
+                )
+            )
+        }
+
+        subject.getWalletInstanceId(AUTH_CHALLENGE, MDVM_TOKEN, mdvmAuthPrvk).test {
+            assertEquals(
+                WalletInstancePartialState.Failure(
+                    errorCode = "WALLET_REGISTRATION_REVOCATION_CODE_DECRYPTION_ERROR",
+                    traceId = CLIENT_TRACE_ID,
+                ),
+                awaitItem(),
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `getWalletInstanceId - logs a decryption failure without the revocation code`() = runTest {
+        stubRegister {
+            ApiResult.Success(
+                WalletRegisterResponse(
+                    walletInstanceId = "test_wallet_instance_id",
+                    encryptedWalletInstanceRevocationCode = PLAIN_REVOCATION_CODE,
+                )
+            )
+        }
+
+        subject.getWalletInstanceId(AUTH_CHALLENGE, MDVM_TOKEN, mdvmAuthPrvk).test {
+            awaitItem()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        val message = argumentCaptor<() -> String>()
+        verify(logController).e(any(), message.capture())
+        val logged = message.firstValue()
+        assertTrue(logged.isNotBlank())
+        assertFalse(logged.contains(PLAIN_REVOCATION_CODE))
+    }
+
+    /** Makes the faked register call answer based on the request it receives. */
+    private suspend fun stubRegister(
+        answer: (WalletRegisterRequest) -> WalletApiResult<WalletRegisterResponse>,
+    ) {
+        whenever(apiClient.signingApi(mdvmAuthPrvk)).thenReturn(signingWalletApiClient)
+        whenever(signingWalletApiClient.register(any(), eq(AUTH_CHALLENGE), eq(MDVM_TOKEN)))
+            .thenAnswer { answer(it.getArgument(0)) }
+    }
+
+    /** Decodes standard Base64 (not base64url) of a DER SubjectPublicKeyInfo, as the WPB does. */
+    private fun String.toEcPublicKey(): ECPublicKey =
+        KeyFactory.getInstance("EC")
+            .generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(this))) as ECPublicKey
+
+    /** Encrypts as the WPB does (backend PR #1219, `RevocationCodeEncrypter`). */
+    private fun encryptRevocationCode(to: ECPublicKey, code: String): String = JWEObject(
+        JWEHeader.Builder(JWEAlgorithm.ECDH_ES, EncryptionMethod.A256GCM)
+            .type(JOSEObjectType("wpb-wi-revocation-code+jwe"))
+            .build(),
+        Payload(code),
+    ).apply { encrypt(ECDHEncrypter(to)) }.serialize()
+
+    private companion object {
+        const val AUTH_CHALLENGE = "test_challenge"
+        const val MDVM_TOKEN = "test_mdvm_token"
+        // Valid Bech32 (BIP-173) of the 16 bytes 0x00..0x0f with HRP "rev", as the WPB generates it.
+        const val PLAIN_REVOCATION_CODE = "rev1qqqsyqcyq5rqwzqfpg9scrgwpue7kguv"
     }
 }

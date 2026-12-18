@@ -38,8 +38,9 @@ dokka = "1.9.20"
 cyclonedx = "3.4.1"
 dependency-graph-plugin = "0.13.0"
 dependency-license-report = "2.8"
-eudi-lib-kmp-statium = "0.5.2"
+eudi-lib-kmp-statium = "0.6.0"
 httpMessageSignatures = "1.8"
+structuredFields = "0.4"
 jacoco = "0.8.12"
 java = "17"
 gmsPlugin = "4.4.4"
@@ -98,7 +99,7 @@ cbor = "0.9"
 uri-kmp = "0.0.21"
 # Required by the :core:wallet-core submodule since upstream v0.29.0
 androidx-credentials = "1.6.0"
-eudi-lib-kmp-etsi1196x2 = "0.4.0-alpha.4"
+eudi-lib-kmp-etsi1196x2 = "0.5.0-alpha.1"
 mockk = "1.13.5"
 json = "20210307"
 junit-android = "1.1.5"
@@ -110,11 +111,11 @@ espresso-contrib = "3.5.1"
 mockito-android = "5.20.0"
 upokecenter-cbor = "4.5.6"
 kotlin-coroutines-test = "1.3.1"
-eudi-lib-jvm-sdjwt-kt = "0.20.2"
-eudi-lib-jvm-openid4vp-kt = "0.16.2"
+eudi-lib-jvm-sdjwt-kt = "0.21.0"
+eudi-lib-jvm-openid4vp-kt = "0.17.0"
 ausweissSdk = "2.4.1"
 firebaseBom = "34.2.0"
-nimbusJoseJwt = "9.41"
+nimbusJoseJwt = "10.9.1"
 kotlinx-io = "0.7.0"
 junitJupiter = "5.8.1"
 mavenPublish = "0.27.0"
@@ -201,6 +202,7 @@ nimbus-jose-jwt = { module = "com.nimbusds:nimbus-jose-jwt", version.ref = "nimb
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver3", version.ref = "okhttp" }
 okhttp-logging = { group = "com.squareup.okhttp3", name = "logging-interceptor", version.ref = "okhttp" }
 httpMessageSignatures = { group = "com.authlete", name = "http-message-signatures", version.ref = "httpMessageSignatures" }
+structuredFields = { group = "org.greenbytes.http", name = "structured-fields", version.ref = "structuredFields" }
 okhttp-bom = { group = "com.squareup.okhttp3", name = "okhttp-bom", version.ref = "okhttp" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp" }        # multiplatform/JVM default
 # don't specify a version, we'll get the version that okhttp also depends on

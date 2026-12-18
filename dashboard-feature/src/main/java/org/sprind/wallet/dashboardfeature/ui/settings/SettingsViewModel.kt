@@ -105,6 +105,9 @@ class SettingsViewModel(
             SettingsMenuEntry.EXPORT_LOGS -> exportLogs()
 
             SettingsMenuEntry.DEBUG_CONFIG -> openScreen(DashboardScreens.DebugConfig.screenRoute)
+
+            SettingsMenuEntry.RATE_LIMITS -> openScreen(DashboardScreens.RateLimits.screenRoute)
+            SettingsMenuEntry.MDVM_ERRORS -> openScreen(DashboardScreens.MdvmErrors.screenRoute)
         }
     }
 

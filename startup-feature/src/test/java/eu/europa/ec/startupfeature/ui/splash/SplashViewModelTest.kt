@@ -22,6 +22,7 @@ import eu.europa.ec.startupfeature.interactor.registration.WalletInitialRegistra
 import eu.europa.ec.startupfeature.interactor.registration.WalletInitialRegistrationPartialState.ErrorCode
 import eu.europa.ec.startupfeature.interactor.registration.WalletRegistrationInteractor
 import eu.europa.ec.startupfeature.interactor.splash.SplashInteractor
+import eu.europa.ec.testlogic.extension.runFlowTest
 import eu.europa.ec.testlogic.extension.runTest
 import eu.europa.ec.testlogic.rule.CoroutineTestRule
 import eu.europa.ec.uilogic.component.dialog.GenericErrorDialogConfig
@@ -29,6 +30,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -37,7 +39,9 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.sprind.wallet.networklogic.common.NetworkFailure
-import kotlin.time.Instant
+import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorType
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 
 private const val TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 
@@ -74,21 +78,32 @@ class SplashViewModelTest {
     }
 
     @Test
-    fun `a rate limit shows the retry later dialog, whose button only dismisses`() = coroutineRule.runTest {
-        givenRegistrationFails(
-            networkFailure = NetworkFailure.RateLimited(Instant.parse("2026-10-24T10:05:00Z")),
-        )
+    fun `a rate limit counts down to a retry, and cancel only dismisses`() = coroutineRule.runTest {
+        val retryAt = Clock.System.now() + 5.minutes
+        givenRegistrationFails(networkFailure = NetworkFailure.RateLimited(retryAt))
 
         val dialog = initialize()
 
-        assertEquals(R.string.global_timeout_too_many_requests_title, dialog.titleRes)
+        assertEquals(R.string.global_server_busy_title, dialog.titleRes)
         assertEquals(R.string.global_timeout_too_many_requests_paragraph_dev, dialog.bodyTextRes)
+        assertEquals(retryAt, dialog.primaryButtonEnabledAt)
 
-        dialog.onPrimaryButtonClick()
+        dialog.onSecondaryButtonClick()
         advance()
 
         assertNull(subject.viewState.value.errorDialog)
         verify(walletRegistrationInteractor, times(1)).registerWallet()
+    }
+
+    @Test
+    fun `a rate limit's try again registers again once the wait is over`() = coroutineRule.runTest {
+        givenRegistrationFails(networkFailure = NetworkFailure.RateLimited(Clock.System.now() + 5.minutes))
+        val dialog = initialize()
+
+        dialog.onPrimaryButtonClick()
+        coroutineRule.testScope.testScheduler.runCurrent()
+
+        verify(walletRegistrationInteractor, times(2)).registerWallet()
     }
 
     @Test
@@ -129,6 +144,80 @@ class SplashViewModelTest {
         assertEquals(R.string.app_onboarding_wb_bad_request_title, dialog.titleRes)
         assertEquals(ErrorCode.WB_BAD_REQUEST.name, dialog.errorCode)
         assertEquals(TRACE_ID, dialog.traceId)
+    }
+
+    @Test
+    fun `an expired MDVM challenge shows the generic error sheet with its copy`() = coroutineRule.runTest {
+        assertTransientMdvmErrorSheet(
+            MdvmErrorType.CHALLENGE_EXPIRED,
+            R.string.app_onboarding_challenge_expired_prim_button,
+        )
+    }
+
+    @Test
+    fun `an unavailable MDVM database shows the generic error sheet with its copy`() = coroutineRule.runTest {
+        assertTransientMdvmErrorSheet(
+            MdvmErrorType.DB_UNAVAILABLE,
+            R.string.app_onboarding_db_unavailable_prim_button,
+        )
+    }
+
+    @Test
+    fun `an unavailable MDVM HSM shows the generic error sheet with its copy`() = coroutineRule.runTest {
+        assertTransientMdvmErrorSheet(
+            MdvmErrorType.HSM_UNAVAILABLE,
+            R.string.app_onboarding_hsm_unavailable_prim_button,
+        )
+    }
+
+    @Test
+    fun `a wallet backend code named like a transient MDVM error keeps the generic dialog`() =
+        coroutineRule.runTest {
+            whenever(walletRegistrationInteractor.registerWallet()).thenReturn(
+                flowOf(
+                    WalletInitialRegistrationPartialState.Failure(
+                        errorCode = ErrorCode.UNKNOWN,
+                        traceId = TRACE_ID,
+                        backendErrorCode = MdvmErrorType.HSM_UNAVAILABLE.code,
+                    )
+                )
+            )
+
+            val dialog = initialize()
+
+            assertEquals(R.string.global_error_prim_button, dialog.primaryButtonTextRes)
+        }
+
+    private suspend fun assertTransientMdvmErrorSheet(type: MdvmErrorType, primaryButtonTextRes: Int) {
+        whenever(walletRegistrationInteractor.registerWallet()).thenReturn(
+            flowOf(
+                WalletInitialRegistrationPartialState.Failure(
+                    errorCode = ErrorCode.UNKNOWN,
+                    traceId = TRACE_ID,
+                    backendErrorCode = type.code,
+                    mdvmErrorType = type,
+                )
+            )
+        )
+
+        val dialog = initialize()
+
+        assertEquals(R.string.global_error_title, dialog.titleRes)
+        assertEquals(R.string.global_error_paragraph, dialog.bodyTextRes)
+        assertEquals(primaryButtonTextRes, dialog.primaryButtonTextRes)
+        assertEquals(type.code, dialog.errorCode)
+        assertEquals(TRACE_ID, dialog.traceId)
+        assertFalse(dialog.dismissable)
+
+        // "Got it" closes the app instead of retrying against a server that is down.
+        subject.effect.runFlowTest {
+            dialog.onPrimaryButtonClick()
+            assertEquals(Effect.Navigation.Finish, awaitItem())
+        }
+        advance()
+
+        assertNull(subject.viewState.value.errorDialog)
+        verify(walletRegistrationInteractor, times(1)).registerWallet()
     }
 
     private suspend fun givenRegistrationFails(

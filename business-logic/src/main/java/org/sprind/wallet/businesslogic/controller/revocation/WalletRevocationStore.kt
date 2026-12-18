@@ -16,11 +16,23 @@
 
 package org.sprind.wallet.businesslogic.controller.revocation
 
-import org.sprind.wallet.businesslogic.controller.storage.PlainPrefsController
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.koin.core.annotation.Single
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.koin.core.annotation.Single
+import org.sprind.wallet.businesslogic.controller.storage.PlainPrefsController
+
+/**
+ * The MDVM answer that confirmed the revocation: the blocking screen shows [errorCode] and
+ * [traceId] so the user can quote them to support.
+ *
+ * @property errorCode null only for a wallet locked before the error was recorded.
+ * @property traceId null when the MDVM answer carried none.
+ */
+data class WalletRevocation(
+    val errorCode: String?,
+    val traceId: String?,
+)
 
 /**
  * Persists the wallet self-lock state.
@@ -38,21 +50,25 @@ import kotlinx.coroutines.flow.asStateFlow
  * `ACCOUNT_REVOKED` refusal from the rWSCA or the WPB — the wallet performs no unconditional
  * revocation checks.
  *
- * Both flags live in [PlainPrefsController]: the push handler runs with no user present and
+ * Both flags, and the [WalletRevocation] details, live in [PlainPrefsController]: the push handler runs with no user present and
  * must be able to read and write them without the encrypted preferences master key.
  */
 interface WalletRevocationStore {
 
     /**
-     * Emits the current revoked state; seeded from preferences at construction. In-process
-     * observers (the blocking-screen host) use this rather than a preference change listener.
+     * Emits the current revocation, or null when the wallet is not revoked; seeded from
+     * preferences at construction. In-process observers (the blocking-screen host) use this rather
+     * than a preference change listener.
      */
-    val revokedFlow: StateFlow<Boolean>
+    val revocationFlow: StateFlow<WalletRevocation?>
 
     fun isRevoked(): Boolean
 
-    /** Marks the wallet revoked with commit semantics: the writer may die right afterwards. */
-    fun markRevoked()
+    /**
+     * Marks the wallet revoked with commit semantics: the writer may die right afterwards. The
+     * [revocation] details are written before the flag, so a revoked wallet never misses them.
+     */
+    fun markRevoked(revocation: WalletRevocation)
 
     fun clearRevoked()
 
@@ -68,20 +84,32 @@ class WalletRevocationStoreImpl(
     private val prefsController: PlainPrefsController,
 ) : WalletRevocationStore {
 
-    private val revoked = MutableStateFlow(readRevoked())
+    private val revocationState = MutableStateFlow(readRevocation())
 
-    override val revokedFlow: StateFlow<Boolean> = revoked.asStateFlow()
+    override val revocationFlow: StateFlow<WalletRevocation?> = revocationState.asStateFlow()
 
     override fun isRevoked(): Boolean = readRevoked()
 
-    override fun markRevoked() {
+    override fun markRevoked(revocation: WalletRevocation) {
+        // Cleared first: a previous revocation must not lend this one its trace ID. clear() is an
+        // async apply(), but SharedPreferences writes to disk in call order and the commit()s
+        // below wait for it, so the details still land before the flag.
+        prefsController.clear(ERROR_CODE_KEY)
+        prefsController.clear(TRACE_ID_KEY)
+        revocation.errorCode?.let { prefsController.setStringSync(ERROR_CODE_KEY, it) }
+        revocation.traceId?.let { prefsController.setStringSync(TRACE_ID_KEY, it) }
         prefsController.setBoolSync(WALLET_REVOKED_KEY, true)
-        revoked.value = true
+        revocationState.value = revocation
     }
 
     override fun clearRevoked() {
+        // The reverse of markRevoked: details first, then the flag. A crash in between leaves a
+        // revoked wallet without support references (a state readRevocation handles), never
+        // orphaned details without the flag.
+        prefsController.clear(ERROR_CODE_KEY)
+        prefsController.clear(TRACE_ID_KEY)
         prefsController.clear(WALLET_REVOKED_KEY)
-        revoked.value = false
+        revocationState.value = null
     }
 
     override fun isRecheckPending(): Boolean =
@@ -98,9 +126,21 @@ class WalletRevocationStoreImpl(
     private fun readRevoked(): Boolean =
         prefsController.getBool(WALLET_REVOKED_KEY, false)
 
+    private fun readRevocation(): WalletRevocation? =
+        if (readRevoked()) {
+            WalletRevocation(
+                errorCode = prefsController.getString(ERROR_CODE_KEY),
+                traceId = prefsController.getString(TRACE_ID_KEY),
+            )
+        } else {
+            null
+        }
+
     companion object {
         /** Same key name as the iOS wallet uses for its self-lock flag. */
         private const val WALLET_REVOKED_KEY = "wallet_revoked"
         private const val RECHECK_PENDING_KEY = "wallet_revocation_recheck_pending"
+        private const val ERROR_CODE_KEY = "wallet_revocation_error_code"
+        private const val TRACE_ID_KEY = "wallet_revocation_trace_id"
     }
 }

@@ -101,8 +101,8 @@ internal fun CardReaderRouteHost(
             RedirectInfoDialog(
                 config = RedirectInfoDialogConfig(
                     target = target,
-                    onConfirm = { onEventSend(Event.CitizenOfficeRedirectConfirmed) },
-                    onDismiss = { onEventSend(Event.CitizenOfficeRedirectDismissed) },
+                    onConfirm = { onEventSend(Event.RedirectConfirmed) },
+                    onDismiss = { onEventSend(Event.RedirectDismissed) },
                 )
             )
         }

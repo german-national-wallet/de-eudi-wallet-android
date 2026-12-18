@@ -22,10 +22,12 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
 import androidx.navigation.navArgument
-import eu.europa.ec.businesslogic.config.ConfigLogic
+import androidx.navigation.toRoute
 import eu.europa.ec.commonfeature.config.RequestUriConfig
 import eu.europa.ec.presentationfeature.interactor.RequestRejectionReason
 import eu.europa.ec.presentationfeature.ui.loading.PresentationLoadingScreen
+import org.sprind.wallet.commonfeature.ui.relyingpartydetails.RelyingPartyDetails
+import org.sprind.wallet.commonfeature.ui.relyingpartydetails.RelyingPartyDetailsScreen
 import org.sprind.wallet.presentationfeature.error.BlockingErrorReason
 import org.sprind.wallet.presentationfeature.error.PresentationErrorScreen
 import org.sprind.wallet.presentationfeature.rejected.PresentationRequestRejectedScreen
@@ -33,7 +35,7 @@ import eu.europa.ec.presentationfeature.ui.request.PresentationRequestScreen
 import eu.europa.ec.uilogic.navigation.ModuleRoute
 import eu.europa.ec.uilogic.navigation.PresentationScreens
 import org.koin.androidx.compose.koinViewModel
-import org.koin.compose.koinInject
+import org.sprind.wallet.presentationfeature.pidrefresh.PidRefreshScreen
 import org.koin.core.parameter.parametersOf
 
 const val RP_INFO_ARG = "rpInfo"
@@ -72,6 +74,10 @@ fun NavGraphBuilder.presentationGraph(navController: NavController) {
             )
         }
 
+        composable(route = PresentationScreens.PidRefresh.screenRoute) {
+            PidRefreshScreen(navController, koinViewModel())
+        }
+
         composable(
             route = PresentationScreens.PresentationRequestRejected.screenRoute,
             arguments = listOf(
@@ -93,7 +99,6 @@ fun NavGraphBuilder.presentationGraph(navController: NavController) {
                 ?.getString(PresentationScreens.PresentationRequestRejected.ParamKey.REJECTION_REASON)
             PresentationRequestRejectedScreen(
                 navController = navController,
-                fallbackReportUrl = koinInject<ConfigLogic>().environmentConfig.dataProtectionComplaintUrl,
                 reason = rawReason
                     ?.let { name -> runCatching { RequestRejectionReason.valueOf(name) }.getOrNull() }
                     ?: RequestRejectionReason.NOT_REGISTERED,
@@ -130,6 +135,15 @@ fun NavGraphBuilder.presentationGraph(navController: NavController) {
                         parametersOf(reason, entry.arguments?.getString(paramKey.TRACE_ID).orEmpty())
                     }
                 ),
+            )
+        }
+
+        // The relying party's service details (WD-5511).
+        composable<RelyingPartyDetails> { backStackEntry ->
+            val details = backStackEntry.toRoute<RelyingPartyDetails>()
+            RelyingPartyDetailsScreen(
+                navController,
+                koinViewModel { parametersOf(details) }
             )
         }
     }

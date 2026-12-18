@@ -8,6 +8,7 @@ import eu.europa.ec.corelogic.model.isPid
 import eu.europa.ec.corelogic.model.toDocumentIdentifier
 import eu.europa.ec.eudi.wallet.document.DocumentId
 import eu.europa.ec.eudi.wallet.document.IssuedDocument
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.emitAll
@@ -17,7 +18,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.fold
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withTimeoutOrNull
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.sprind.wallet.corelogic.controller.ReissueDocumentPartialState
+import org.sprind.wallet.corelogic.model.PID_REISSUE_BEFORE_EXPIRY
+import org.sprind.wallet.corelogic.model.expiresBefore
+import org.sprind.wallet.corelogic.model.isReissuablePid
+import kotlin.time.Clock
+import kotlin.time.Duration
 
 private const val REISSUE_FLOW_LOG_TAG = "reissueLowBatch"
 
@@ -61,8 +69,8 @@ private fun selectDocumentsToReissue(
     }
 
     val pids = issuedDocumentsById.values.filter { it.toDocumentIdentifier().isPid }
-    // Stop if no PID has low batch
-    if (pids.none { it.hasLowBatch() }) {
+    val expiryThreshold = Clock.System.now() + PID_REISSUE_BEFORE_EXPIRY
+    if (pids.none { it.hasLowBatch() || it.expiresBefore(expiryThreshold) }) {
         return@flow
     }
 
@@ -76,7 +84,8 @@ private fun WalletCoreDocumentsController.reissueZippingWithId(document: IssuedD
  * Evaluates the just-presented documents and reissues any whose one-time-use batch has fallen to
  * [eu.europa.ec.corelogic.model.DocumentIdentifier.minAvailableCredentials] or fewer.
  *
- * A PID is the exception: its two formats are refreshed as a unit, see below.
+ * A PID is the exception: its two formats are refreshed as a unit, also when they expire within
+ * [PID_REISSUE_BEFORE_EXPIRY].
  *
  * Shared by both presentation interactors because the flow completes on different screens depending
  * on the credential's secure area: PID presentations (RWSCA/PIN, no device auth) finish on the
@@ -86,15 +95,66 @@ private fun WalletCoreDocumentsController.reissueZippingWithId(document: IssuedD
 internal fun reissueLowBatchDocumentsFlow(
     walletCorePresentationController: WalletCorePresentationController,
     walletCoreDocumentsController: WalletCoreDocumentsController,
+    reissuanceTracker: ReissuanceTracker,
     logController: LogController,
 ): Flow<PresentationLoadingReissuePartialState> =
-    flow {
-        val selectedDocumentsFlow = selectDocumentsToReissue(
+    reissueDocumentsFlow(
+        documents = selectDocumentsToReissue(
             walletCorePresentationController.disclosedDocuments.orEmpty(),
             walletCoreDocumentsController
-        )
+        ),
+        walletCoreDocumentsController = walletCoreDocumentsController,
+        reissuanceTracker = reissuanceTracker,
+        logController = logController,
+        onReissued = { oldId, newIds ->
+            walletCorePresentationController.replaceDisclosedDocumentId(oldId, newIds, logController)
+        },
+    )
 
-        val states = selectedDocumentsFlow
+/**
+ * Re-issues every PID the wallet holds, both formats as a unit, before a presentation that found
+ * them expired or used up (spec 22, steps 014 and 017). Needs the rWSCA PIN session.
+ */
+internal fun reissuePidsFlow(
+    walletCoreDocumentsController: WalletCoreDocumentsController,
+    reissuanceTracker: ReissuanceTracker,
+    logController: LogController,
+): Flow<PresentationLoadingReissuePartialState> =
+    reissueDocumentsFlow(
+        documents = flow {
+            emitAll(walletCoreDocumentsController.getAllIssuedDocuments().filter { it.isReissuablePid }.asFlow())
+        },
+        walletCoreDocumentsController = walletCoreDocumentsController,
+        reissuanceTracker = reissuanceTracker,
+        logController = logController,
+        onReissued = { _, _ -> },
+    )
+
+private fun reissueDocumentsFlow(
+    documents: Flow<IssuedDocument>,
+    walletCoreDocumentsController: WalletCoreDocumentsController,
+    reissuanceTracker: ReissuanceTracker,
+    logController: LogController,
+    onReissued: (oldId: DocumentId, newIds: List<DocumentId>) -> Unit,
+): Flow<PresentationLoadingReissuePartialState> =
+    flow {
+        // Also covers the gaps before and between the documents' own re-issuances.
+        val refresh = reissuanceTracker.begin()
+        try {
+            emitAll(reissueEach(documents, walletCoreDocumentsController, logController, onReissued))
+        } finally {
+            reissuanceTracker.end(refresh)
+        }
+    }
+
+private fun reissueEach(
+    documents: Flow<IssuedDocument>,
+    walletCoreDocumentsController: WalletCoreDocumentsController,
+    logController: LogController,
+    onReissued: (oldId: DocumentId, newIds: List<DocumentId>) -> Unit,
+): Flow<PresentationLoadingReissuePartialState> =
+    flow {
+        val states = documents
             .flatMapConcat(walletCoreDocumentsController::reissueZippingWithId)
             .onEach { (documentId, partialState) ->
                 when (partialState) {
@@ -104,11 +164,7 @@ internal fun reissueLowBatchDocumentsFlow(
 
                     is ReissueDocumentPartialState.Success -> {
                         logController.d(REISSUE_FLOW_LOG_TAG) { "Re-issued ${documentId}" }
-                        walletCorePresentationController.replaceDisclosedDocumentId(
-                            oldId = documentId,
-                            newIds = partialState.documentIds,
-                            logController = logController,
-                        )
+                        onReissued(documentId, partialState.documentIds)
                     }
 
                     is ReissueDocumentPartialState.UserAuthRequired -> emit(
@@ -142,7 +198,12 @@ internal fun reissueLowBatchDocumentsFlow(
                 val error = states.failures.joinToString(separator = "; ") {
                     "${it.documentId}: ${it.failure.errorMessage}"
                 }
-                emit(PresentationLoadingReissuePartialState.Failure(error))
+                emit(
+                    PresentationLoadingReissuePartialState.Failure(
+                        error = error,
+                        refreshRejected = states.failures.any { it.failure.refreshRejected },
+                    )
+                )
             }
 
             states.attempted.isNotEmpty() -> {
@@ -183,3 +244,66 @@ private fun IssuedDocument.isEligibleForReissue(): Boolean =
 
 private suspend fun IssuedDocument.hasLowBatch(): Boolean =
     credentialsCount() <= toDocumentIdentifier().minAvailableCredentials
+
+/** Why a re-issuance did not complete. */
+internal data class ReissueFailure(
+    val message: String,
+    /** The issuer refused the refresh token; retrying cannot help. */
+    val refreshRejected: Boolean = false,
+)
+
+/**
+ * Collects this re-issuance flow within [timeout]. Finding nothing to re-issue counts as success
+ * unless [nothingToReissueIsFailure].
+ *
+ * @return why it failed or timed out, or `null` if it succeeded
+ */
+internal suspend fun Flow<PresentationLoadingReissuePartialState>.awaitReissue(
+    label: String,
+    logController: LogController,
+    genericErrorMessage: String,
+    timeout: Duration = REISSUE_TIMEOUT,
+    nothingToReissueIsFailure: Boolean = false,
+): ReissueFailure? {
+    return try {
+        var failure: ReissueFailure? = null
+        val completed = withTimeoutOrNull(timeout) {
+            collect { state ->
+                when (state) {
+                    is PresentationLoadingReissuePartialState.Failure -> {
+                        failure = ReissueFailure(state.error, state.refreshRejected)
+                    }
+
+                    is PresentationLoadingReissuePartialState.UserAuthenticationRequired -> {
+                        // PID reissue is authorized by the open rWSCA PIN session, so this
+                        // device-biometric branch is not expected here. Cancel it rather than
+                        // hang waiting for a prompt that will never be shown.
+                        logController.d(REISSUE_FLOW_LOG_TAG) { "Unexpected device auth during reissue; cancelling" }
+                        state.resultHandler.onAuthenticationError()
+                    }
+
+                    PresentationLoadingReissuePartialState.NotNeeded -> if (nothingToReissueIsFailure) {
+                        failure = ReissueFailure("$label found nothing to re-issue")
+                    }
+
+                    PresentationLoadingReissuePartialState.Success -> Unit
+                }
+            }
+        }
+
+        if (completed == null) {
+            ReissueFailure("$label timed out after $timeout").also {
+                logController.d(REISSUE_FLOW_LOG_TAG) { it.message }
+            }
+        } else {
+            failure?.also { logController.d(REISSUE_FLOW_LOG_TAG) { "$label failed: ${it.message}" } }
+        }
+    } catch (e: CancellationException) {
+        // Preserve structured concurrency: never swallow cancellation of the caller's scope.
+        throw e
+    } catch (e: Exception) {
+        ReissueFailure(e.localizedMessage ?: genericErrorMessage).also {
+            logController.d(REISSUE_FLOW_LOG_TAG) { "$label threw: ${it.message}" }
+        }
+    }
+}

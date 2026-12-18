@@ -28,6 +28,8 @@ data class ProviderInfo(
     val country: String?,
     val privacyPolicyUri: String?,
     val supportUri: String?,
+    /** The data protection supervisory authority the certificate names (WRPRC `supervisory_authority`). */
+    val supervisoryAuthorityUri: String? = null,
 )
 
 /** The provider of an authenticated certificate in good standing; see [authenticRegistration]. */
@@ -46,6 +48,7 @@ fun RegistrationCertificateResult?.toProviderInfo(): ProviderInfo? {
         country = registration.country?.takeIf { it.isNotBlank() },
         privacyPolicyUri = registration.privacyPolicyUri?.takeIf { it.isNotBlank() },
         supportUri = registration.supportUri?.takeIf { it.isNotBlank() },
+        supervisoryAuthorityUri = registration.supervisoryAuthority?.uri?.takeIf { it.isNotBlank() },
     )
 }
 

@@ -51,15 +51,12 @@ abstract class WalletBackendEnvironmentConfig : EnvironmentConfig() {
     override val walletBackendPinnerSpecs: List<OkCertificatePinnerSpec>
         get() = WALLET_BACKEND_PINNER_SPECS
 
-    override val dataProtectionComplaintUrl: String
-        get() = "https://ldi-extern.nrw.de/lip/formlinks/beschwerde"
-
     override val reportIssueUrl: String
         get() = "https://eudi-wallet.gov.de"
 
     // Empty, so the open-source build hides "Contact d-you" instead of opening a dead link.
-    override val supportFormUrl: String
-        get() = ""
+    override val supportFormUrl: LocalizedUrl
+        get() = LocalizedUrl(en = "")
 
     override val settingsLinks: SettingsLinks
         get() = SettingsLinks(
@@ -83,6 +80,10 @@ abstract class WalletBackendEnvironmentConfig : EnvironmentConfig() {
             faqDataProtectionAndSecurity = LocalizedUrl(
                 en = "$SUPPORT_URL_EN#data-protection-and-security",
                 de = "$SUPPORT_URL_DE#datenschutz-und-sicherheit",
+            ),
+            faqErrorMessages = LocalizedUrl(
+                en = "$SUPPORT_URL_EN#error-messages-and-troubleshooting",
+                de = "$SUPPORT_URL_DE#fehlermeldungen-und-problemloesung",
             ),
         )
 

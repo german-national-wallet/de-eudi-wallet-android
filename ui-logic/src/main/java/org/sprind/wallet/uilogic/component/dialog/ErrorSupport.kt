@@ -16,7 +16,9 @@
 
 package org.sprind.wallet.uilogic.component.dialog
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,7 +41,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -64,11 +65,14 @@ import eu.europa.ec.uilogic.component.wrap.WrapText
 import eu.europa.ec.uilogic.extension.openUrl
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.sprind.wallet.corelogic.issuance.CustomTabLauncher
 
 /**
  * What an error dialog that shows a trace ID offers the user to resolve it.
  *
  * @property supportFormUri The support form for a trace ID, or null when there is none.
+ * @property openSupportForm Opens the support form outside the dialog, so the form survives the
+ * dialog going away.
  * @property sendDiagnosticReport Sends the recent logs tagged with the trace ID, or null when
  * the build keeps no logs to send.
  * @property isDiagnosticReportSent Whether a report for the trace ID went out already, from any
@@ -76,6 +80,7 @@ import kotlinx.coroutines.launch
  */
 data class ErrorSupportActions(
     val supportFormUri: (traceId: String) -> Uri?,
+    val openSupportForm: (Uri) -> Unit,
     val sendDiagnosticReport: ((traceId: String) -> Unit)?,
     val isDiagnosticReportSent: (traceId: String) -> Boolean = { false },
 )
@@ -88,6 +93,17 @@ fun supportFormUri(baseUrl: String, traceId: String): Uri? {
     val uri = baseUrl.takeIf { it.isNotBlank() }?.toUri() ?: return null
     if (uri.scheme?.lowercase() !in setOf("http", "https")) return null
     return uri.buildUpon().appendQueryParameter("trace_id", traceId).build()
+}
+
+/** Opens the support form [uri] in a Custom Tab over the app. */
+fun Context.openSupportForm(launcher: CustomTabLauncher, uri: Uri) {
+    try {
+        // the browser handles being offline, redirects and the form's scripts.
+        launcher.launch(uri)
+    } catch (_: ActivityNotFoundException) {
+        // No browser offers Custom Tabs: hand the form to whatever opens https links.
+        openUrl(uri)
+    }
 }
 
 /** Error code and trace ID behind a collapsed "Technical error details" toggle. */
@@ -139,6 +155,26 @@ internal fun TechnicalErrorDetails(errorCode: String?, traceId: String?) {
                 }
             }
             CopySupportReferences(errorCode = errorCode, traceId = traceId)
+        }
+    }
+}
+
+/**
+ * Error code and trace ID shown as they are, without the toggle of [TechnicalErrorDetails]: the
+ * Figma blocking screens list them under the body. Selectable, so the user can copy them for
+ * support.
+ */
+@Composable
+fun ErrorSupportReferences(errorCode: String?, traceId: String?, modifier: Modifier = Modifier) {
+    if (errorCode == null && traceId == null) return
+    SelectionContainer(modifier = modifier) {
+        Column(verticalArrangement = Arrangement.spacedBy(SPACING_MEDIUM.dp)) {
+            errorCode?.let {
+                SupportReference(label = stringResource(R.string.global_error_code_title), value = it)
+            }
+            traceId?.let {
+                SupportReference(label = stringResource(R.string.global_trace_id_title), value = it)
+            }
         }
     }
 }
@@ -219,34 +255,31 @@ private fun CopySupportReferences(errorCode: String?, traceId: String?) {
 /** What an error dialog for [traceId] offers: a support form and a report to send, if any. */
 internal data class ErrorSupport(
     val traceId: String,
-    val supportForm: Uri?,
+    val openSupportForm: (() -> Unit)?,
     val sendDiagnosticReport: ((traceId: String) -> Unit)?,
     val isDiagnosticReportSent: (traceId: String) -> Boolean,
 ) {
-    val hasButtons: Boolean get() = supportForm != null || sendDiagnosticReport != null
+    val hasButtons: Boolean get() = openSupportForm != null || sendDiagnosticReport != null
 }
 
 internal fun ErrorSupportActions.forTrace(traceId: String) = ErrorSupport(
     traceId = traceId,
-    supportForm = supportFormUri(traceId),
+    openSupportForm = supportFormUri(traceId)?.let { uri -> { openSupportForm(uri) } },
     sendDiagnosticReport = sendDiagnosticReport,
     isDiagnosticReportSent = isDiagnosticReportSent,
 )
 
 /**
- * "Contact d-you", opening the support form, and "Send diagnostic report", which turns into a sent
- * confirmation once a report for the trace went out.
+ * "Contact d-you", opening the support form, and "Send diagnostic report", which
+ * turns into a sent confirmation once a report for the trace went out.
  */
 @Composable
 internal fun ErrorSupportButtons(support: ErrorSupport) {
-    val context = LocalContext.current
-
-    support.supportForm?.let { uri ->
+    support.openSupportForm?.let { openSupportForm ->
         DialogButton(
             text = stringResource(R.string.global_error_sec_button),
             type = ButtonType.SECONDARY,
-            onClick = { context.openUrl(uri) },
-            opensExternalLink = true,
+            onClick = openSupportForm,
         )
     }
 

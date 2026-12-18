@@ -46,12 +46,19 @@ class MdvmErrorType internal constructor(
         val ACCOUNT_REVOKED = MdvmErrorType("ACCOUNT_REVOKED")
         val ANDROID_ATTESTATION_FAILURE = MdvmErrorType("ANDROID_ATTESTATION_FAILURE")
         val BAD_REQUEST = MdvmErrorType("BAD_REQUEST")
+        val CHALLENGE_EXPIRED = MdvmErrorType("CHALLENGE_EXPIRED")
         val CHALLENGE_VERIFICATION_FAILURE = MdvmErrorType("CHALLENGE_VERIFICATION_FAILURE")
         val DB_UNAVAILABLE = MdvmErrorType("DB_UNAVAILABLE")
+        val DEVICE_VULNERABLE_FIXABLE = MdvmErrorType("DEVICE_VULNERABLE_FIXABLE")
+        val DEVICE_VULNERABLE_UNFIXABLE = MdvmErrorType("DEVICE_VULNERABLE_UNFIXABLE")
         val HSM_UNAVAILABLE = MdvmErrorType(HSM_UNAVAILABLE_ERROR_CODE)
         val INTERNAL_SERVER_ERROR = MdvmErrorType("INTERNAL_SERVER_ERROR")
+        val INVALID_BOOTLOADER_STATE = MdvmErrorType("INVALID_BOOTLOADER_STATE")
         val MALFORMED_KEY = MdvmErrorType("MALFORMED_KEY")
         val OUTDATED_APP_VERSION = MdvmErrorType("OUTDATED_APP_VERSION")
+        val OUTDATED_OS_VERSION = MdvmErrorType("OUTDATED_OS_VERSION")
+        val OUTDATED_PATCH_LEVEL = MdvmErrorType("OUTDATED_PATCH_LEVEL")
+        val SECURITY_VIOLATION = MdvmErrorType("SECURITY_VIOLATION")
         val SIGNATURE_VERIFICATION_FAILURE = MdvmErrorType("SIGNATURE_VERIFICATION_FAILURE")
         val SKIP_INTEGRITY_CHECKS_NOT_ALLOWED = MdvmErrorType("SKIP_INTEGRITY_CHECKS_NOT_ALLOWED")
         val WRONG_CONTENT_DIGEST = MdvmErrorType("WRONG_CONTENT_DIGEST")
@@ -79,12 +86,19 @@ enum class MdvmEndpoint(vararg val errorCodes: MdvmErrorType) {
     REGISTER(
         MdvmErrorType.ANDROID_ATTESTATION_FAILURE,
         MdvmErrorType.BAD_REQUEST,
+        MdvmErrorType.CHALLENGE_EXPIRED,
         MdvmErrorType.CHALLENGE_VERIFICATION_FAILURE,
         MdvmErrorType.DB_UNAVAILABLE,
+        MdvmErrorType.DEVICE_VULNERABLE_FIXABLE,
+        MdvmErrorType.DEVICE_VULNERABLE_UNFIXABLE,
         MdvmErrorType.HSM_UNAVAILABLE,
         MdvmErrorType.INTERNAL_SERVER_ERROR,
+        MdvmErrorType.INVALID_BOOTLOADER_STATE,
         MdvmErrorType.MALFORMED_KEY,
         MdvmErrorType.OUTDATED_APP_VERSION,
+        MdvmErrorType.OUTDATED_OS_VERSION,
+        MdvmErrorType.OUTDATED_PATCH_LEVEL,
+        MdvmErrorType.SECURITY_VIOLATION,
         MdvmErrorType.SIGNATURE_VERIFICATION_FAILURE,
         MdvmErrorType.SKIP_INTEGRITY_CHECKS_NOT_ALLOWED,
         MdvmErrorType.WRONG_CONTENT_DIGEST,
@@ -94,11 +108,18 @@ enum class MdvmEndpoint(vararg val errorCodes: MdvmErrorType) {
         MdvmErrorType.ACCOUNT_REVOKED,
         MdvmErrorType.ANDROID_ATTESTATION_FAILURE,
         MdvmErrorType.BAD_REQUEST,
+        MdvmErrorType.CHALLENGE_EXPIRED,
         MdvmErrorType.CHALLENGE_VERIFICATION_FAILURE,
         MdvmErrorType.DB_UNAVAILABLE,
+        MdvmErrorType.DEVICE_VULNERABLE_FIXABLE,
+        MdvmErrorType.DEVICE_VULNERABLE_UNFIXABLE,
         MdvmErrorType.HSM_UNAVAILABLE,
         MdvmErrorType.INTERNAL_SERVER_ERROR,
+        MdvmErrorType.INVALID_BOOTLOADER_STATE,
         MdvmErrorType.OUTDATED_APP_VERSION,
+        MdvmErrorType.OUTDATED_OS_VERSION,
+        MdvmErrorType.OUTDATED_PATCH_LEVEL,
+        MdvmErrorType.SECURITY_VIOLATION,
         MdvmErrorType.SIGNATURE_VERIFICATION_FAILURE,
         MdvmErrorType.SKIP_INTEGRITY_CHECKS_NOT_ALLOWED,
         MdvmErrorType.WRONG_CONTENT_DIGEST,

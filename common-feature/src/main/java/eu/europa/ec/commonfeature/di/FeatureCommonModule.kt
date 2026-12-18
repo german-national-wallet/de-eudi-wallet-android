@@ -41,7 +41,19 @@ import org.sprind.wallet.authenticationlogic.provider.WalletRevocationConfirmer
 import org.sprind.wallet.commonfeature.interactor.LoggingMdvmInteractor
 import org.sprind.wallet.commonfeature.interactor.LoggingRwscaInteractor
 import org.sprind.wallet.businesslogic.controller.appversion.AppVersionOutdatedStore
+import org.sprind.wallet.businesslogic.controller.deviceunusable.DeviceUnusableStore
+import org.sprind.wallet.businesslogic.controller.deviceupdate.DeviceUpdateRequiredStore
+import org.sprind.wallet.businesslogic.config.debugConfigAvailable
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
+import org.sprind.wallet.commonfeature.debug.MdvmErrorSimulationStore
+import org.sprind.wallet.commonfeature.debug.MdvmErrorSimulationStoreImpl
+import org.sprind.wallet.commonfeature.interactor.DeviceUnusableHandler
+import org.sprind.wallet.commonfeature.interactor.DeviceUnusableHandlerImpl
+import org.sprind.wallet.commonfeature.interactor.DeviceUnusableHandlingMdvmInteractor
+import org.sprind.wallet.commonfeature.interactor.DeviceUpdateRecheckInteractor
+import org.sprind.wallet.commonfeature.interactor.DeviceUpdateRecheckInteractorImpl
+import org.sprind.wallet.commonfeature.interactor.DeviceUpdateRequiredHandlingMdvmInteractor
+import org.sprind.wallet.commonfeature.interactor.ErrorSimulatingMdvmInteractor
 import org.sprind.wallet.commonfeature.interactor.MdvmInteractor
 import org.sprind.wallet.commonfeature.interactor.MdvmInteractorImpl
 import org.sprind.wallet.commonfeature.interactor.OutdatedAppVersionHandlingMdvmInteractor
@@ -63,30 +75,74 @@ class FeatureCommonModule {
         logController: LogController,
         walletRevocationStore: WalletRevocationStore,
         appVersionOutdatedStore: AppVersionOutdatedStore,
+        deviceUpdateRequiredStore: DeviceUpdateRequiredStore,
+        deviceUnusableStore: DeviceUnusableStore,
+        deviceUnusableHandler: DeviceUnusableHandler,
         mdvmController: MdvmController,
         mdvmRegistrationStorageController: MdvmRegistrationStorageController,
         clock: Clock,
+        mdvmErrorSimulationStore: MdvmErrorSimulationStore,
     ): MdvmInteractor {
+        val mdvmInteractor = MdvmInteractorImpl(
+            mdvmController,
+            mdvmRegistrationStorageController,
+            clock,
+        )
+        // Dev and sandbox only: staging builds never simulate MDVM errors.
+        @Suppress("SimplifyBooleanWithConstants", "KotlinConstantConditions")
+        val simulatingOrPlain = if (debugConfigAvailable) {
+            ErrorSimulatingMdvmInteractor(
+                simulationStore = mdvmErrorSimulationStore,
+                logController = logController,
+                delegate = mdvmInteractor,
+            )
+        } else {
+            mdvmInteractor
+        }
         // We deliberately don't expose a DI binding for the non-logging delegate because
         // cross-cutting decisions should be centralized in this module. This allows us to
-        // stack decorators (logging, revocation self-lock, outdated app version) without
-        // introducing separate bindings for each layer.
+        // stack decorators (logging, revocation self-lock, device unusable, outdated app version,
+        // phone update required) without introducing separate bindings for each layer. The debug
+        // error simulation sits innermost, so the other decorators handle a simulated error as
+        // they would a real one. The device-unusable short-circuit sits right inside the
+        // revocation one, so neither a revoked nor an unusable wallet reaches the MDVM.
         return LoggingMdvmInteractor(
             logController = logController,
             delegate = RevocationHandlingMdvmInteractor(
                 revocationStore = walletRevocationStore,
                 revocationHandler = { org.koin.mp.KoinPlatform.getKoin().get() },
-                delegate = OutdatedAppVersionHandlingMdvmInteractor(
-                    appVersionOutdatedStore = appVersionOutdatedStore,
-                    delegate = MdvmInteractorImpl(
-                        mdvmController,
-                        mdvmRegistrationStorageController,
-                        clock,
+                delegate = DeviceUnusableHandlingMdvmInteractor(
+                    store = deviceUnusableStore,
+                    handler = deviceUnusableHandler,
+                    delegate = OutdatedAppVersionHandlingMdvmInteractor(
+                        appVersionOutdatedStore = appVersionOutdatedStore,
+                        delegate = DeviceUpdateRequiredHandlingMdvmInteractor(
+                            deviceUpdateRequiredStore = deviceUpdateRequiredStore,
+                            delegate = simulatingOrPlain,
+                        ),
                     ),
                 ),
             ),
         )
     }
+
+    /**
+     * Single: its lock is what keeps concurrent MDVM failures from wiping twice. The wiper is
+     * bound in the assembly module, which composes the reset path; looked up lazily, like the
+     * revocation handler above.
+     */
+    @Single
+    fun provideDeviceUnusableHandler(
+        deviceUnusableStore: DeviceUnusableStore,
+        logController: LogController,
+    ): DeviceUnusableHandler = DeviceUnusableHandlerImpl(
+        store = deviceUnusableStore,
+        wiper = { org.koin.mp.KoinPlatform.getKoin().get() },
+        logController = logController,
+    )
+
+    @Single
+    fun provideMdvmErrorSimulationStore(): MdvmErrorSimulationStore = MdvmErrorSimulationStoreImpl()
 
     @Factory
     fun provideRwscaInteractor(
@@ -125,6 +181,20 @@ class FeatureCommonModule {
     ): WalletRevocationConfirmer = WalletRevocationConfirmerImpl(
         mdvmInteractor = mdvmInteractor,
         walletRevocationStore = walletRevocationStore,
+        logController = logController,
+    )
+
+    /** Single: it remembers when it last asked the MDVM, see [DeviceUpdateRecheckInteractor]. */
+    @Single
+    fun provideDeviceUpdateRecheckInteractor(
+        deviceUpdateRequiredStore: DeviceUpdateRequiredStore,
+        mdvmInteractor: MdvmInteractor,
+        clock: Clock,
+        logController: LogController,
+    ): DeviceUpdateRecheckInteractor = DeviceUpdateRecheckInteractorImpl(
+        deviceUpdateRequiredStore = deviceUpdateRequiredStore,
+        mdvmInteractor = mdvmInteractor,
+        clock = clock,
         logController = logController,
     )
 

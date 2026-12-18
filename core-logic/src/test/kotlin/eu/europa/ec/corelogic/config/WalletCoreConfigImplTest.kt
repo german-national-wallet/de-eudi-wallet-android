@@ -26,6 +26,7 @@ import eu.europa.ec.eudi.openid4vci.EncryptionSupportConfig
 import eu.europa.ec.eudi.openid4vci.IssuerMetadataPolicy
 import eu.europa.ec.eudi.wallet.issue.openid4vci.AuthorizationHandler
 import eu.europa.ec.eudi.wallet.issue.openid4vci.dpop.DPopConfig
+import eu.europa.ec.eudi.wallet.trust.IssuerTrustConfigBuilder
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
@@ -40,6 +41,8 @@ import org.multipaz.securearea.SecureArea
 import org.multipaz.storage.Storage
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.sprind.wallet.corelogic.config.PidProviderChainTrust
+import org.sprind.wallet.corelogic.config.enforcePidProviderTrust
 
 @RunWith(RobolectricTestRunner::class)
 class WalletCoreConfigImplTest {
@@ -58,6 +61,7 @@ class WalletCoreConfigImplTest {
         androidKeystoreSecureArea = androidKeystoreSecureArea,
         storage = storage,
         ktorHttpClient = mockk(relaxed = true),
+        logger = mockk(relaxed = true),
     )
 
     @Test
@@ -92,8 +96,28 @@ class WalletCoreConfigImplTest {
     }
 
     @Test
+    fun `core issuer trust verification stays on for PIDs`() {
+        // Core skips every issuer trust check when its builder's verify flag is off. If a core
+        // upgrade changes how that is expressed, this test must be revisited on purpose.
+        val builder = IssuerTrustConfigBuilder()
+        builder.enforcePidProviderTrust(PidProviderChainTrust(loadAnchors = { emptyList() }, logger = null))
+
+        val verify = IssuerTrustConfigBuilder::class.java.getDeclaredField("verify")
+            .apply { isAccessible = true }
+            .getBoolean(builder)
+        assertTrue(verify)
+    }
+
+    @Test
     fun `the default vci config requires signed issuer metadata`() {
         assertTrue(subject.defaultVciConfig.issuerMetadataPolicy is IssuerMetadataPolicy.RequireSigned)
+    }
+
+    @Test
+    fun `every vci config keeps the authorization lifetime claim of the token response`() {
+        (subject.vciConfig.values + subject.defaultVciConfig).forEach {
+            assertEquals(setOf("authorization_expires_in"), it.tokenResponseClaimsToKeep)
+        }
     }
 
     @Test

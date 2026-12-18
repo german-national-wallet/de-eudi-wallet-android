@@ -48,6 +48,8 @@ import org.sprind.wallet.cardreaderfeature.domain.showsToolbarHelpAction
 import org.sprind.wallet.cardreaderfeature.domain.journeyStep
 import org.sprind.wallet.cardreaderfeature.domain.journeyStepCompleted
 import org.sprind.wallet.cardreaderfeature.domain.showsCloseAction
+import org.sprind.wallet.cardreaderfeature.domain.showsBackAction
+import org.sprind.wallet.uilogic.component.ArtworkCloseAction
 import org.sprind.wallet.uilogic.component.ArtworkTopBar
 import org.sprind.wallet.uilogic.component.IssuanceJourneyProgress
 
@@ -83,13 +85,20 @@ internal fun CardReaderToolbar(
     // Some routes replace the toolbar with their own artwork, which the designs draw edge to edge
     // with the back action floating on it, the same shape as ContentScreenWithPidTopBar.
     state.currentRoute.topBarArtwork?.let { artwork ->
-        ArtworkTopBar(artwork = artwork) { ArtworkBackAction(onBackClick = onBackEvent) }
+        ArtworkTopBar(artwork = artwork) {
+            // The blocked PIN is a dead end with nothing to go back to, so it offers only the close.
+            if (state.currentRoute.showsBackAction) {
+                ArtworkBackAction(onBackClick = onBackEvent)
+            } else if (state.currentRoute.showsCloseAction) {
+                ArtworkCloseAction(onClick = onCloseEvent)
+            }
+        }
         return
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         CancellableTopAppBar(
-            onBackClick = onBackEvent,
+            onBackClick = onBackEvent.takeIf { state.currentRoute.showsBackAction },
             onHelpClick = onHelpEvent.takeIf { state.currentRoute.showsToolbarHelpAction },
             onCloseClick = onCloseEvent.takeIf { state.currentRoute.showsCloseAction }
         )
@@ -125,6 +134,7 @@ private val CardReaderRoute.topBarArtwork: IconData?
         CardReaderRoute.NO_CARD_INFO,
         CardReaderRoute.NO_PIN_LETTER_INFO,
         -> AppIcons.CitizenOffice
+        CardReaderRoute.EID_BLOCKED -> AppIcons.AusweisAppHero
         else -> null
     }
 

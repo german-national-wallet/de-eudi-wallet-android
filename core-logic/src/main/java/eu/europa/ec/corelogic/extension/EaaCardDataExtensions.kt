@@ -30,7 +30,7 @@ import java.util.Locale
  * at or after ~year 5138 are treated as "no real expiry" and dropped to null so
  * callers show nothing rather than a meaningless date.
  */
-private val MAX_PLAUSIBLE_VALIDITY: Instant =
+internal val MAX_PLAUSIBLE_VALIDITY: Instant =
     Instant.ofEpochSecond(100_000_000_000L)
 
 /**

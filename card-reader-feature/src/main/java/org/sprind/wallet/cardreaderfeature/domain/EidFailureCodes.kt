@@ -22,7 +22,6 @@ import org.sprind.wallet.corelogic.eid.EidFailure
 // (https://www.ausweisapp.bund.de/sdk/failurecodes.html), grouped by the recovery they get.
 
 const val CARD_DEACTIVATED = EidFailure.CARD_DEACTIVATED
-const val PIN_BLOCKED = "EID_PIN_BLOCKED"
 
 internal val deactivatedCodes = setOf(
     CARD_DEACTIVATED,
@@ -35,8 +34,6 @@ internal val pukUsedUpCodes = setOf(
 )
 
 internal val unrecoverableCodes = setOf(
-    // TODO WD-4778 a blocked PIN is not unblocked in this app.
-    PIN_BLOCKED,
     EidFailure.ACCESS_RIGHTS_MISSING,
     // The provider asks for more than the consent shows; a retry asks for the same again.
     EidFailure.OPTIONAL_RIGHTS_NOT_DROPPED,

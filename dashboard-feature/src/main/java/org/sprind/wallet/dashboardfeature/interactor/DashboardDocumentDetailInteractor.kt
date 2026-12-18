@@ -16,13 +16,9 @@
 
 package org.sprind.wallet.dashboardfeature.interactor
 
-import eu.europa.ec.eudi.wallet.document.IssuedDocument
-import eu.europa.ec.eudi.wallet.document.format.MsoMdocFormat
-import eu.europa.ec.eudi.wallet.document.format.SdJwtVcFormat
 import eu.europa.ec.businesslogic.controller.log.LogController
 import eu.europa.ec.businesslogic.extension.safeAsync
 import eu.europa.ec.businesslogic.util.formatInstantToDateString
-import eu.europa.ec.commonfeature.ui.document_details.model.DocumentJsonKeys
 import eu.europa.ec.commonfeature.util.extractValueFromDocumentOrEmpty
 import eu.europa.ec.corelogic.controller.WalletCoreDocumentsController
 import eu.europa.ec.corelogic.extension.EaaCardData
@@ -30,20 +26,27 @@ import eu.europa.ec.corelogic.extension.localizedIssuerMetadata
 import eu.europa.ec.corelogic.extension.toEaaCardData
 import eu.europa.ec.corelogic.model.isPid
 import eu.europa.ec.corelogic.model.toDocumentIdentifier
+import eu.europa.ec.eudi.wallet.document.IssuedDocument
+import eu.europa.ec.eudi.wallet.document.format.MsoMdocFormat
+import eu.europa.ec.eudi.wallet.document.format.SdJwtVcFormat
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import org.sprind.wallet.commonfeature.interactor.DocumentDeletionPartialState
-import java.time.LocalDate
-import java.time.ZoneId
 import org.sprind.wallet.commonfeature.interactor.RwscaInteractor
 import org.sprind.wallet.commonfeature.interactor.deleteDocumentWithRwscaCleanup
-import java.time.Instant
-import kotlinx.coroutines.CancellationException
+import org.sprind.wallet.commonfeature.ui.transformer.sdjwt.SdJwtKeys
+import org.sprind.wallet.corelogic.extension.mdocValidityInfo
 import org.sprind.wallet.corelogic.model.ProviderInfo
+import org.sprind.wallet.corelogic.model.hasNoCredentialValidAt
+import org.sprind.wallet.corelogic.model.isReissuablePid
+import java.time.Instant
 import java.util.Locale
 
+
+private const val MISSING_DATE = "-"
 
 sealed class DashboardDocumentDetailInteractorGetDocumentDetail {
     data class Success(
@@ -56,6 +59,8 @@ sealed class DashboardDocumentDetailInteractorGetDocumentDetail {
         val topBarTextColor: String? = null,
         val eaaCardData: EaaCardData? = null,
         val isPid: Boolean = false,
+        /** The PID can no longer be presented and can be re-issued with the refresh token. */
+        val canRefreshPid: Boolean = false,
     ) : DashboardDocumentDetailInteractorGetDocumentDetail()
 
     data class Failure(
@@ -120,6 +125,36 @@ internal class DashboardDocumentDetailInteractorImpl(
             )
         }
 
+    /** A PID is refreshed in both formats, so either one that can no longer be presented counts. */
+    private suspend fun IssuedDocument.canRefreshPid(): Boolean =
+        isReissuablePid && walletCoreDocumentsController.getAllIssuedDocuments()
+            .any { it.isReissuablePid && it.hasNoCredentialValidAt() }
+
+    /**
+     * The dates of a batch-issued document (the PID always is): those of the authorization behind its
+     * refresh token. Null if it was not issued in a batch or the authorization has no known expiry.
+     * Only this screen shows them; the list and the card keep the credential's own expiry.
+     */
+    private suspend fun batchIssuanceDates(document: IssuedDocument): Pair<String, String>? {
+        val isBatch = document.toDocumentIdentifier().isPid ||
+            runCatching { document.initialCredentialsCount() }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(1) > 1
+        if (!isBatch) return null
+
+        val validity = walletCoreDocumentsController.getAuthorizationValidity(document.id) ?: return null
+        val expiresAt = validity.expiresAt ?: return null
+        val locale = resourceProvider.getLocale()
+        return validity.issuedAt.formatInstantToDateString(locale = locale) to
+            expiresAt.formatInstantToDateString(locale = locale)
+    }
+
+    /** The batch dates where there are any, else those of the credential's own format. */
+    private suspend fun issuanceDates(
+        document: IssuedDocument,
+        credentialDates: suspend () -> Pair<String, String>,
+    ): Pair<String, String> = batchIssuanceDates(document) ?: credentialDates()
+
     private fun extractTopBarStyling(document: IssuedDocument): Triple<String?, String?, String?> {
         val display = document.localizedIssuerMetadata(Locale.getDefault())
         return Triple(
@@ -128,6 +163,14 @@ internal class DashboardDocumentDetailInteractorImpl(
             display?.textColor
         )
     }
+
+    private fun formatDateClaim(document: IssuedDocument, claim: String): String =
+        extractValueFromDocumentOrEmpty(document, claim).toLongOrNull()
+            ?.let(Instant::ofEpochSecond)
+            .formatOrDash()
+
+    private fun Instant?.formatOrDash(): String =
+        this?.formatInstantToDateString(locale = resourceProvider.getLocale()) ?: MISSING_DATE
 
     private fun prepareSdJwtDocumentDetail(document: IssuedDocument): Flow<DashboardDocumentDetailInteractorGetDocumentDetail> =
         flow {
@@ -141,14 +184,10 @@ internal class DashboardDocumentDetailInteractorImpl(
 
             val physicalDocumentName = documentType
 
-            val createdOn =
-                document.issuedAt.formatInstantToDateString(locale = resourceProvider.getLocale())
-            val validTillValue =
-                extractValueFromDocumentOrEmpty(document, DocumentJsonKeys.SdJwt.EXPIRY)
-            val validTill = validTillValue.toLongOrNull()
-                ?.let(Instant::ofEpochSecond)
-                ?.formatInstantToDateString(locale = resourceProvider.getLocale())
-                ?: "-"
+            val (createdOn, validTill) = issuanceDates(document) {
+                formatDateClaim(document, SdJwtKeys.ISSUED_AT) to
+                    formatDateClaim(document, SdJwtKeys.EXPIRED)
+            }
             val (topBarBackgroundColor, topBarBackgroundImageUri, topBarTextColor) =
                 extractTopBarStyling(document)
             val eaaCardData = if (document.toDocumentIdentifier().isPid) {
@@ -167,6 +206,7 @@ internal class DashboardDocumentDetailInteractorImpl(
                     topBarTextColor = topBarTextColor,
                     eaaCardData = eaaCardData,
                     isPid = document.toDocumentIdentifier().isPid,
+                    canRefreshPid = document.canRefreshPid(),
                 )
             )
         }.safeAsync {
@@ -193,23 +233,10 @@ internal class DashboardDocumentDetailInteractorImpl(
 
             val physicalDocumentName = documentType
 
-            val createdOn =
-                document.issuedAt.formatInstantToDateString(locale = resourceProvider.getLocale())
-            val validTillValue =
-                extractValueFromDocumentOrEmpty(document, DocumentJsonKeys.EXPIRY_DATE)
-            val validTill = validTillValue
-                .takeIf { it.isNotBlank() }
-                ?.let {
-                    runCatching { Instant.parse(it) }
-                        .recoverCatching { _ ->
-                            LocalDate.parse(it)
-                                .atStartOfDay(ZoneId.systemDefault())
-                                .toInstant()
-                        }
-                        .getOrNull()
-                        ?.formatInstantToDateString(locale = resourceProvider.getLocale())
-                }
-                ?: "-"
+            val (createdOn, validTill) = issuanceDates(document) {
+                val validity = document.mdocValidityInfo()
+                validity?.signed.formatOrDash() to validity?.validUntil.formatOrDash()
+            }
 
             val (topBarBackgroundColor, topBarBackgroundImageUri, topBarTextColor) =
                 extractTopBarStyling(document)
@@ -229,6 +256,7 @@ internal class DashboardDocumentDetailInteractorImpl(
                     topBarTextColor = topBarTextColor,
                     eaaCardData = eaaCardData,
                     isPid = documentIdentifier.isPid,
+                    canRefreshPid = document.canRefreshPid(),
                 )
             )
         }.safeAsync {

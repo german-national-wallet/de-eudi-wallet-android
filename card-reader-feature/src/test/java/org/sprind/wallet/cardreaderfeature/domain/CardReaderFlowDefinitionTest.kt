@@ -68,7 +68,7 @@ class CardReaderFlowDefinitionTest {
 
         val progress = definition.progressFor(CardReaderRoute.ENTER_NEW_PIN)
 
-        assertEquals(5, progress.currentStep)
+        assertEquals(8, progress.currentStep)
         assertEquals(definition.routes.size, progress.totalSteps)
     }
 
@@ -111,6 +111,10 @@ class CardReaderFlowDefinitionTest {
             definition.navigationPolicyFor(CardReaderRoute.ENTER_CAN_SUCCESS).backBehavior,
         )
         assertEquals(
+            CardReaderBackBehavior.DISABLED,
+            definition.navigationPolicyFor(CardReaderRoute.LAST_TRY_PIN).backBehavior,
+        )
+        assertEquals(
             CardReaderCloseBehavior.NO_ACTION,
             definition.navigationPolicyFor(CardReaderRoute.COMPLETED).closeBehavior,
         )
@@ -133,8 +137,8 @@ class CardReaderFlowDefinitionTest {
         val definition = CardReaderFlowDefinition.forType(CardReaderFlowType.ISSUANCE)
 
         assertEquals(
-            CardReaderBackBehavior.EXIT_TO_DASHBOARD,
-            definition.navigationPolicyFor(CardReaderRoute.ENTER_PUK).backBehavior,
+            CardReaderBackBehavior.CONFIRM_CANCEL,
+            definition.navigationPolicyFor(CardReaderRoute.EID_BLOCKED).backBehavior,
         )
         assertEquals(
             CardReaderBackBehavior.PREVIOUS_ROUTE,
@@ -142,7 +146,31 @@ class CardReaderFlowDefinitionTest {
         )
         assertEquals(
             CardReaderCloseBehavior.CANCEL_AND_EXIT_TO_DASHBOARD,
-            definition.navigationPolicyFor(CardReaderRoute.ENTER_PUK).closeBehavior,
+            definition.navigationPolicyFor(CardReaderRoute.EID_BLOCKED).closeBehavior,
+        )
+    }
+
+    @Test
+    fun `the last try warning follows the CAN success screen in the issuance`() {
+        val navigator = CardReaderFlowNavigator(
+            CardReaderFlowDefinition.forType(CardReaderFlowType.ISSUANCE)
+        )
+
+        assertEquals(CardReaderRoute.LAST_TRY_PIN, navigator.nextRoute(CardReaderRoute.ENTER_CAN_SUCCESS))
+    }
+
+    @Test
+    fun `the last try warning of the PIN change cannot be gone back from, nor walked back into`() {
+        val definition = CardReaderFlowDefinition.forType(CardReaderFlowType.CHANGE_PIN)
+        val navigator = CardReaderFlowNavigator(definition)
+
+        assertEquals(
+            CardReaderBackBehavior.DISABLED,
+            definition.navigationPolicyFor(CardReaderRoute.LAST_TRY_PIN).backBehavior,
+        )
+        assertEquals(
+            CardReaderRoute.NFC_SCAN_CAN,
+            navigator.previousRoute(CardReaderRoute.ENTER_NEW_PIN_INSTRUCTIONS),
         )
     }
 }

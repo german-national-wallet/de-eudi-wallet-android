@@ -45,4 +45,12 @@ class OpenableLinkTest {
         assertNull("intent://scan#Intent;end".toOpenableLink())
         assertNull("   ".toOpenableLink())
     }
+
+    @Test
+    fun `a web link keeps web links and drops mail links`() {
+        assertEquals("https://authority.de", "authority.de".toOpenableWebLink())
+        assertEquals("http://authority.de", "http://authority.de".toOpenableWebLink())
+        assertNull("mailto:complaints@authority.de".toOpenableWebLink())
+        assertNull("intent://scan#Intent;end".toOpenableWebLink())
+    }
 }

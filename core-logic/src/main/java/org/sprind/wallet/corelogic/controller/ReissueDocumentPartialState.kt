@@ -29,7 +29,9 @@ sealed class ReissueDocumentPartialState {
         val resultHandler: DeviceAuthenticationResult,
     ) : ReissueDocumentPartialState()
 
+    /** @property refreshRejected the issuer refused the refresh token, so only a new issuance helps */
     data class Failure(
         val errorMessage: String,
+        val refreshRejected: Boolean = false,
     ) : ReissueDocumentPartialState()
 }

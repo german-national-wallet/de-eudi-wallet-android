@@ -20,6 +20,7 @@ import eu.europa.ec.eudi.wallet.registration.RegistrationCertificate
 import eu.europa.ec.eudi.wallet.registration.RegistrationCertificateResult
 import eu.europa.ec.eudi.wallet.registration.RegistrationFailureReason
 import eu.europa.ec.eudi.wallet.registration.RegistrationIdentifier
+import eu.europa.ec.eudi.wallet.registration.SupervisoryAuthority
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -33,6 +34,7 @@ class ProviderInfoTest {
         country = "DE",
         privacyPolicyUri = "https://fu-berlin.de/datenschutz",
         supportUri = "https://fu-berlin.de/kontakt",
+        supervisoryAuthority = SupervisoryAuthority(name = "Berliner Beauftragte für Datenschutz", uri = AUTHORITY_URI),
     )
 
     @Test
@@ -45,6 +47,7 @@ class ProviderInfoTest {
         assertEquals("DE", provider?.country)
         assertEquals("https://fu-berlin.de/datenschutz", provider?.privacyPolicyUri)
         assertEquals("https://fu-berlin.de/kontakt", provider?.supportUri)
+        assertEquals(AUTHORITY_URI, provider?.supervisoryAuthorityUri)
     }
 
     @Test
@@ -71,5 +74,20 @@ class ProviderInfoTest {
         assertNull(failed.toProviderInfo())
         assertNull(nameless.toProviderInfo())
         assertNull((null as RegistrationCertificateResult?).toProviderInfo())
+    }
+
+    @Test
+    fun `an authority without a usable URI gives none`() {
+        val nameOnly = certificate.copy(supervisoryAuthority = SupervisoryAuthority(name = "Berliner Beauftragte für Datenschutz"))
+        val blank = certificate.copy(supervisoryAuthority = SupervisoryAuthority(uri = " "))
+        val absent = certificate.copy(supervisoryAuthority = null)
+
+        assertNull(RegistrationCertificateResult.Verified(nameOnly).toProviderInfo()?.supervisoryAuthorityUri)
+        assertNull(RegistrationCertificateResult.Verified(blank).toProviderInfo()?.supervisoryAuthorityUri)
+        assertNull(RegistrationCertificateResult.Verified(absent).toProviderInfo()?.supervisoryAuthorityUri)
+    }
+
+    private companion object {
+        const val AUTHORITY_URI = "https://authority.example.invalid/complaint"
     }
 }

@@ -275,6 +275,7 @@ class DocumentOfferViewModel(
 
             is Event.OnDynamicPresentation -> {
                 returningFromDynamicPresentation = true
+                // Not openNewPresentationScope(): the interrupted issuance still needs this scope.
                 getOrCreatePresentationScope()
                 setEffect {
                     Effect.Navigation.SwitchScreen(

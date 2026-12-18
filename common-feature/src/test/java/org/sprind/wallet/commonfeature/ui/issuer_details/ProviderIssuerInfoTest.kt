@@ -35,6 +35,7 @@ class ProviderIssuerInfoTest {
             country = "DE",
             privacyPolicyUri = "https://www.sprind.org/datenschutz",
             supportUri = "https://www.sprind.org/kontakt",
+            supervisoryAuthorityUri = "https://www.bfdi.bund.de",
         )
 
         val info = fallback.withProvider(provider)
@@ -48,6 +49,7 @@ class ProviderIssuerInfoTest {
                 identifier = "NTRDE-487352C0F6171CD3",
                 country = "DE",
                 supportUri = "https://www.sprind.org/kontakt",
+                supervisoryAuthorityUri = "https://www.bfdi.bund.de",
             ),
             info,
         )

@@ -43,6 +43,8 @@ import eu.europa.ec.commonfeature.ui.issuer_details.IssuerDetailsContent
 import eu.europa.ec.commonfeature.ui.issuer_details.IssuerDetailsViewModel
 import eu.europa.ec.commonfeature.ui.issuer_details.model.IssuerInfo
 import eu.europa.ec.issuancefeature.ui.document.onboarding.DocumentOfferOnboardingScreen
+import org.sprind.wallet.commonfeature.navigation.CredentialTypesArg
+import org.sprind.wallet.commonfeature.navigation.credentialTypesFromArg
 import org.sprind.wallet.walletpinfeature.ui.document.pinset.WalletPinSetScreen
 
 fun NavGraphBuilder.featureIssuanceGraph(navController: NavController) {
@@ -83,10 +85,12 @@ fun NavGraphBuilder.featureIssuanceGraph(navController: NavController) {
         composable(
             route = IssuanceScreens.WalletPinSet.screenRoute,
             arguments = listOf(
-                navArgument("flowType") {
-                    type = NavType.StringType
-                },
                 navArgument("redirectUrl") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument(CredentialTypesArg) {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
@@ -98,9 +102,8 @@ fun NavGraphBuilder.featureIssuanceGraph(navController: NavController) {
                 koinViewModel(
                     parameters = {
                         parametersOf(
-                            IssuanceFlowUiConfig.fromString(
-                                it.arguments?.getString("flowType").orEmpty()
-                            ),it.arguments?.getString("redirectUrl")
+                            it.arguments?.getString("redirectUrl").orEmpty(),
+                            credentialTypesFromArg(it.arguments?.getString(CredentialTypesArg)),
                         )
                     }
                 ),

@@ -126,12 +126,12 @@ class DebugConfig(
     override val FEATURE_FLAG_API_TOKEN = delegate.FEATURE_FLAG_API_TOKEN
     override val serverHostURL: String
         get() = overrides.walletHostUrl ?: delegate.serverHostURL
+    override val responseSigningCrlUrl = delegate.responseSigningCrlUrl
     override val pidIssuerSpec: PidIssuerSpec
         get() = overrides.pidProviderUrl
             ?.let { delegate.pidIssuerSpec.copy(url = it) }
             ?: delegate.pidIssuerSpec
     override val walletBackendPinnerSpecs = delegate.walletBackendPinnerSpecs
-    override val dataProtectionComplaintUrl = delegate.dataProtectionComplaintUrl
     override val reportIssueUrl = delegate.reportIssueUrl
     override val supportFormUrl = delegate.supportFormUrl
     override val credentialCatalogueUrl = delegate.credentialCatalogueUrl

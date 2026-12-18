@@ -134,13 +134,16 @@
         <item quantity="other">%1$d von %2$d Werten</item>
     </plurals>
 
+    <!-- The rate-limit dialog title (WD-5474). Hand-written: Figma's global_timeout_too_many_requests_title
+         names the issuer, but the dialog also shows for the wallet backend and relying parties. -->
+    <string name="global_server_busy_title">Der Server ist zurzeit ausgelastet</string>
+
     <!-- Dashboard -->
     <string name="dashboard_document_has_not_expired">Valid until:\ %1$s</string>
     <string name="dashboard_document_has_expired">Expired</string>
 
     <!-- EAA Card -->
     <string name="eaa_card_open">%1$s öffnen</string>
-    <string name="eaa_card_view_data">Daten anzeigen</string>
 
     <!-- Document Details Data -->
     <string name="document_details_data_age_over">%1$s Jahre:</string>
@@ -183,8 +186,9 @@
     <string name="content_description_iphone">Iphone</string>
     <string name="content_description_faded_phone">Verblasstes Handy</string>
     <string name="content_description_hidden_pin">Versteckter PIN</string>
-    <string name="content_description_phone_security">Handysicherheit</string>
     <string name="content_description_phone_security_shield">Abbildung eines Handys mit einem Sicherheitsschild.</string>
+    <string name="content_description_phone_update_required">Abbildung des Android-Roboters mit einem Aktualisierungssymbol.</string>
+    <string name="content_description_app_update_required">Abbildung des d-you-App-Symbols mit einem Aktualisierungssymbol.</string>
     <string name="content_description_missing_credential">Abbildung eines Nachweises mit einem Fragezeichen.</string>
     <string name="content_description_missing_pid">Abbildung von Ausweisen mit einem Fragezeichen.</string>
     <string name="content_description_pid_locked">Abbildung eines digitalen Ausweises mit einem Schloss.</string>
@@ -201,15 +205,16 @@
     <string name="content_description_eid_pin_set">Eid Pin Set</string>
     <string name="content_description_eid_can_show">Abbildung eines Ausweises, auf dem die sechsstellige Zugangsnummer (CAN) unten rechts auf der Vorderseite hervorgehoben ist.</string>
     <string name="content_description_letter_highlighting_transport_pin">Abbildung des PIN-Briefs, in dem die fünfstellige Transport-PIN hervorgehoben ist.</string>
+    <string name="content_description_one_time_pin_last_try">Abbildung des PIN-Briefs. Die fünfstellige Einmal-PIN ist eingekreist, links unter den Einrichtungsschritten.</string>
     <string name="content_description_transport_pin_letter">Tranport Pin Letter</string>
     <string name="content_description_help">Hilfe</string>
     <string name="content_description_national_id_card">Abbildung eines deutschen Personalausweises.</string>
     <string name="content_description_residence_permit_card">Abbildung eines deutschen Aufenthaltstitels.</string>
     <string name="content_description_stacked_id_cards_with_pin">Abbildung von zwei Ausweiskarten hinter einem Karten-PIN-Feld.</string>
     <string name="content_description_citizen_office">Abbildung eines Bürgeramts in einer Stadt.</string>
+    <string name="content_description_ausweisapp_logo">Logo der AusweisApp</string>
     <string name="content_description_expanded">Ausgeklappt</string>
     <string name="content_description_collapsed">Eingeklappt</string>
-    <string name="content_description_step_progress">Schritt %1$d von %2$d</string>
     <string name="content_description_call_icon">Anrufen</string>
     <string name="content_description_pin_letter_stacked">Abbildung einem Karten-PIN-Brief.</string>
 
@@ -227,9 +232,6 @@
 
     <string name="nfc_scanning_progress_percentage">%1$d %%</string>
 
-    <string name="a11y_animation_play">Play animation</string>
-    <string name="a11y_animation_pause">Pause animation</string>
-
     <!-- App setup: the part of app_onboarding_policy_intro_checkbox_label that links to the terms of use -->
     <string name="setup_privacy_policy_terms_link">Nutzungsbedingungen</string>
 
@@ -242,5 +244,14 @@
     <!-- Slow HSM: patience screen while the wallet backend HSM is overloaded (WD-5013) -->
     <string name="hsm_delay_title">Bitte hab etwas Geduld</string>
     <string name="hsm_delay_paragraph">Wir bereiten die App für dich vor</string>
-    <string name="hsm_delay_retry_button">Später erneut versuchen</string>
+
+    <!-- PID refresh with the refresh token: placeholder texts until UX provides the wording -->
+    <string name="pid_refresh_presentation_pin_entry_paragraph">Dein digitaler Ausweis ist abgelaufen oder aufgebraucht. Gib deinen Digitaler-Ausweis-Code ein, um ihn zu erneuern. Danach kannst du deine Daten teilen.</string>
+    <string name="pid_refresh_loading">Dein digitaler Ausweis wird erneuert …</string>
+    <string name="pid_refresh_title">Digitalen Ausweis erneuern</string>
+    <string name="pid_refresh_paragraph">Gib deinen Digitaler-Ausweis-Code ein, um deinen digitalen Ausweis zu erneuern. Deinen Ausweis brauchst du dafür nicht.</string>
+    <string name="pid_refresh_button">Digitalen Ausweis erneuern</string>
+    <string name="pid_refresh_pin_blocked_paragraph">Versuche es in %1$s erneut.</string>
+    <string name="pid_refresh_pin_blocked_later_paragraph">Versuche es später erneut.</string>
+    <string name="pid_refresh_success">Dein digitaler Ausweis wurde erneuert</string>
 </resources>

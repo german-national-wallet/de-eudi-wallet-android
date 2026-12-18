@@ -19,5 +19,6 @@ package org.sprind.wallet.networklogic.rwsca.model.response
 import com.google.gson.JsonObject
 
 data class RwscaWiMetaDataResponse(
-    val rwsca_pin_enc_pubk: JsonObject,
+    /** The RWSCA encryption key (JWK) for the PIN proof and the PIN session token. */
+    val rwsca_wi_enc_pubk: JsonObject,
 )

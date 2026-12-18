@@ -43,7 +43,7 @@ class WalletBackendEnvironmentConfigTest {
     @Test
     fun `the help pages are published over https`() {
         with(subject.helpLinks) {
-            listOf(firstSteps, faqSetup, faqDeviceChangeAndLoss, faqDataProtectionAndSecurity)
+            listOf(firstSteps, faqSetup, faqDeviceChangeAndLoss, faqDataProtectionAndSecurity, faqErrorMessages)
         }.forEach {
             assertTrue(it.en, it.en.startsWith("https://"))
             assertTrue(it.de, it.de.startsWith("https://"))

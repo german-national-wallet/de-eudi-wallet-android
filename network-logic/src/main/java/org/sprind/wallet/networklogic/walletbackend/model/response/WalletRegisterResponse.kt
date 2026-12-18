@@ -6,5 +6,5 @@ data class WalletRegisterResponse(
     @SerializedName("wpb_wi_id")
     val walletInstanceId: String,
     @SerializedName("wpb_wi_revocation_code")
-    val walletInstanceRevocationCode: String
+    val encryptedWalletInstanceRevocationCode: String
 )

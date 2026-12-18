@@ -44,6 +44,7 @@ import org.mockito.kotlin.whenever
 import org.sprind.wallet.authenticationlogic.controller.mdvm.MdvmKeyManager
 import org.sprind.wallet.authenticationlogic.controller.storage.MdvmRegistrationStorageController
 import org.sprind.wallet.authenticationlogic.provider.RwscaStorageController
+import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocation
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.corelogic.activity.ActivityLogRepository
 
@@ -64,6 +65,8 @@ class WalletRevocationHandlerTest {
     @Mock private lateinit var logController: LogController
 
     private lateinit var handler: WalletRevocationHandler
+
+    private val revocation = WalletRevocation(errorCode = "ACCOUNT_REVOKED", traceId = "trace-1")
 
     @Before
     fun setUp() {
@@ -88,10 +91,10 @@ class WalletRevocationHandlerTest {
     fun `lockWallet persists the flag, then notifies, then wipes`() = coroutineRule.runTest {
         whenever(store.isRevoked()).thenReturn(false)
 
-        handler.lockWallet()
+        handler.lockWallet(revocation)
 
         inOrder(store, notificationManager, documentsController) {
-            verify(store).markRevoked()
+            verify(store).markRevoked(revocation)
             verify(notificationManager).postRevocationNotification()
             verify(documentsController).wipeAllDocuments()
         }
@@ -110,9 +113,9 @@ class WalletRevocationHandlerTest {
     fun `lockWallet is idempotent when the wallet is already revoked`() = coroutineRule.runTest {
         whenever(store.isRevoked()).thenReturn(true)
 
-        handler.lockWallet()
+        handler.lockWallet(revocation)
 
-        verify(store, never()).markRevoked()
+        verify(store, never()).markRevoked(any())
         verify(notificationManager, never()).postRevocationNotification()
         verify(documentsController, never()).wipeAllDocuments()
     }
@@ -131,7 +134,7 @@ class WalletRevocationHandlerTest {
                 }
             )
 
-            val caller = launch { handler.lockWallet() }
+            val caller = launch { handler.lockWallet(revocation) }
             wipeStarted.await()
             caller.cancel()
             releaseWipe.complete(Unit)
@@ -147,7 +150,7 @@ class WalletRevocationHandlerTest {
         whenever(notificationManager.postRevocationNotification())
             .thenAnswer { throw SecurityException("notifications denied") }
 
-        handler.lockWallet()
+        handler.lockWallet(revocation)
 
         verify(documentsController).wipeAllDocuments()
         verify(hardwareKeyStorageController).removeWalletRegistrationIds()
@@ -162,7 +165,7 @@ class WalletRevocationHandlerTest {
         whenever(rwscaStorageController.clearRwscaRegistration())
             .thenAnswer { throw IllegalStateException("prefs unavailable") }
 
-        handler.lockWallet()
+        handler.lockWallet(revocation)
 
         verify(mdvmKeyManager).deleteAuthKeys()
         verify(mdvmRegistrationStorageController).clearMdvmRegistration()
@@ -220,9 +223,9 @@ class WalletRevocationHandlerTest {
             whenever(documentsController.wipeAllDocuments())
                 .thenReturn(flowOf(DeleteAllDocumentsPartialState.Failure("db locked")))
 
-            handler.lockWallet()
+            handler.lockWallet(revocation)
 
-            verify(store).markRevoked()
+            verify(store).markRevoked(revocation)
             verify(logController, atLeastOnce()).e(eq("WalletRevocation"), any<() -> String>())
         }
 }

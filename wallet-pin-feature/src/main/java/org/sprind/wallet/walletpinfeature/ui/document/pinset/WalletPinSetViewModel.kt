@@ -1,20 +1,19 @@
 package org.sprind.wallet.walletpinfeature.ui.document.pinset
 
 import androidx.lifecycle.viewModelScope
-import eu.europa.ec.commonfeature.config.IssuanceFlowUiConfig
 import eu.europa.ec.commonfeature.interactor.AddDocumentInteractor
 import eu.europa.ec.commonfeature.interactor.IssuanceEvent
 import eu.europa.ec.commonfeature.interactor.StartPinSessionResult
 import eu.europa.ec.commonfeature.interactor.RwscaPinHandler
+import eu.europa.ec.eudi.openid4vci.CredentialConfigurationIdentifier
 import eu.europa.ec.resourceslogic.R
+import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import eu.europa.ec.uilogic.component.dialog.GenericErrorDialogConfig
 import eu.europa.ec.uilogic.mvi.MviViewModel
 import eu.europa.ec.uilogic.mvi.ViewEvent
 import eu.europa.ec.uilogic.mvi.ViewSideEffect
 import eu.europa.ec.uilogic.mvi.ViewState
 import eu.europa.ec.uilogic.navigation.DashboardScreens
-import eu.europa.ec.uilogic.navigation.IssuanceScreens
-import eu.europa.ec.uilogic.navigation.helper.generateComposableArguments
 import eu.europa.ec.uilogic.navigation.helper.generateComposableNavigationLink
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -26,6 +25,7 @@ import org.koin.android.annotation.KoinViewModel
 import org.koin.core.annotation.InjectedParam
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.analyticslogic.controller.TelemetryConstants
+import org.sprind.wallet.commonfeature.navigation.cardReaderIssuanceRoute
 import org.sprind.wallet.commonfeature.ui.error.authorizationExpiredDialogConfig
 import org.sprind.wallet.commonfeature.ui.error.toPidIssuanceErrorDialogConfig
 import org.sprind.wallet.corelogic.issuance.isExpiredAuthorization
@@ -78,9 +78,9 @@ sealed class Event : ViewEvent {
 
 sealed class Effect : ViewSideEffect {
     sealed class Navigation : Effect() {
+        /** Opens [screenRoute] in place of this screen, which is taken off the back stack. */
         data class SwitchScreen(
             val screenRoute: String,
-            val inclusive: Boolean,
         ) : Navigation()
     }
 }
@@ -91,8 +91,9 @@ class WalletPinSetViewModel(
     private val wscaRegistrationInteractor: WscaRegistrationInteractor,
     private val addDocumentInteractor: AddDocumentInteractor,
     private val telemetry: Telemetry,
-    @InjectedParam private val flowType: IssuanceFlowUiConfig,
+    private val resourceProvider: ResourceProvider,
     @InjectedParam private val redirectUrl: String,
+    @InjectedParam private val credentialTypes: Set<CredentialConfigurationIdentifier>,
 ) : MviViewModel<Event, State, Effect>() {
 
     /**
@@ -241,8 +242,12 @@ class WalletPinSetViewModel(
             Event.OnPinConfirmUpdate -> {
                 val entered = viewState.value.pinState.buffer
                 val isValid = entered.isComplete && entered.contentEquals(firstEntry)
+                // Only a complete code can be told apart from the first one; a digit taken away
+                // takes the message with it.
+                val mismatch = resourceProvider.getString(R.string.pid_issuance_wallet_pin_setup_error)
+                    .takeIf { entered.isComplete && !isValid }
                 setState {
-                    copy(pinState = pinState.copy(isValid = isValid))
+                    copy(pinState = pinState.copy(isValid = isValid, supportingText = mismatch))
                 }
             }
 
@@ -333,16 +338,17 @@ class WalletPinSetViewModel(
 
     /**
      * The dialog for an issuance that failed once the redirect was resumed. The eID session is used
-     * up by then, so retrying and starting again both restart the PID issuance from the document
-     * list. The timeout and expired session dialogs cannot be dismissed, so the user chooses between
-     * that and cancelling; a rate limit's "Retry later" also goes back to the document list.
+     * up by then, so retrying and starting again both read the eID card again for the same
+     * credentials. The timeout and expired session dialogs cannot be dismissed, so the user chooses
+     * between that and cancelling. A rate limit's "Try again" opens the card reader once its
+     * countdown is over, and its "Cancel" cancels like the other dialogs' cancel buttons.
      */
     private fun issuanceFailedDialog(
         traceId: String?,
         networkFailure: NetworkFailure?,
         isAuthorizationExpired: Boolean,
     ): GenericErrorDialogConfig {
-        val startAgain = { navigateToAddDocumentScreen() }
+        val startAgain = { navigateToCardReader() }
         val cancel = { navigateToDashboard() }
         return when {
             isAuthorizationExpired -> authorizationExpiredDialogConfig(
@@ -353,7 +359,7 @@ class WalletPinSetViewModel(
             networkFailure != null -> networkFailure.toPidIssuanceErrorDialogConfig(
                 onRetry = startAgain,
                 onCancel = cancel,
-                onDismiss = startAgain,
+                onDismiss = cancel,
             )
 
             else -> GenericErrorDialogConfig(
@@ -368,22 +374,14 @@ class WalletPinSetViewModel(
         }
     }
 
-    private fun navigateToAddDocumentScreen() {
-        setEffect {
-            Effect.Navigation.SwitchScreen(
-                screenRoute = generateComposableNavigationLink(
-                    screen = IssuanceScreens.AddDocument,
-                    arguments = generateComposableArguments(
-                        mapOf(
-                            "flowType" to IssuanceFlowUiConfig.fromIssuanceFlowUiConfig(
-                                flowType
-                            ),
-                        )
-                    )
-                ),
-                inclusive = false
-            )
-        }
+    /**
+     * Restarts the PID issuance by reading the eID card again for the same [credentialTypes]. Without
+     * them there is nothing to restart, so the user is taken to the wallet overview, where the
+     * issuance can be started again.
+     */
+    private fun navigateToCardReader() {
+        if (credentialTypes.isEmpty()) return navigateToDashboard()
+        setEffect { Effect.Navigation.SwitchScreen(screenRoute = cardReaderIssuanceRoute(credentialTypes)) }
     }
 
     private fun navigateToDashboard() {
@@ -393,7 +391,6 @@ class WalletPinSetViewModel(
                     screen = DashboardScreens.Dashboard,
                     arguments = "",
                 ),
-                inclusive = false,
             )
         }
     }

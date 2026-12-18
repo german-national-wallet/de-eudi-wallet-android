@@ -62,7 +62,6 @@ class EidFailureRecoveryTest {
     @Test
     fun `when the service or its certificates are at fault, then nothing is offered`() {
         listOf(
-            PIN_BLOCKED,
             "Certificate_Check_Failed_Hash_Mismatch",
             "Pre_Verification_Invalid_Certificate_Chain",
             "Get_TcToken_Invalid_Url",

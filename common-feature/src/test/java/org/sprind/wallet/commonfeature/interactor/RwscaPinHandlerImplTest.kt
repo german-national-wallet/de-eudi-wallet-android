@@ -35,6 +35,16 @@ import org.sprind.wallet.businesslogic.model.UserPinImpl
 import org.sprind.wallet.networklogic.common.model.ApiResult
 import org.sprind.wallet.networklogic.rwsca.model.error.RwscaErrorResponse
 import org.sprind.wallet.networklogic.rwsca.model.error.RwscaErrorType
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.MACSigner
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
+import java.util.Date
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 class RwscaPinHandlerImplTest {
 
@@ -116,5 +126,36 @@ class RwscaPinHandlerImplTest {
         subject.clearPinSession()
 
         verify(rwscaPinSessionHolder).clear()
+    }
+
+    @Test
+    fun `hasPinSessionValidFor is false without a session`() {
+        whenever(rwscaPinSessionHolder.get()).thenReturn(null)
+
+        TestCase.assertFalse(subject.hasPinSessionValidFor(30.seconds))
+    }
+
+    @Test
+    fun `hasPinSessionValidFor tells whether the session outlives the duration`() {
+        whenever(rwscaPinSessionHolder.get())
+            .thenReturn(pinSessionExpiringAt(Clock.System.now() + 5.minutes))
+
+        TestCase.assertTrue(subject.hasPinSessionValidFor(30.seconds))
+        TestCase.assertFalse(subject.hasPinSessionValidFor(10.minutes))
+    }
+
+    @Test
+    fun `hasPinSessionValidFor is false for a token it cannot read`() {
+        whenever(rwscaPinSessionHolder.get()).thenReturn(fakePinSession)
+
+        TestCase.assertFalse(subject.hasPinSessionValidFor(30.seconds))
+    }
+
+    private fun pinSessionExpiringAt(expiry: Instant): RwscaPinSession {
+        val jwt = SignedJWT(
+            JWSHeader(JWSAlgorithm.HS256),
+            JWTClaimsSet.Builder().expirationTime(Date(expiry.toEpochMilliseconds())).build(),
+        ).apply { sign(MACSigner(ByteArray(32))) }
+        return RwscaPinSession(rwsca_pin_session_token_jwt = jwt.serialize())
     }
 }

@@ -54,6 +54,8 @@ import eu.europa.ec.eudi.wallet.document.DocumentId
 import eu.europa.ec.eudi.wallet.document.IssuedDocument
 import eu.europa.ec.eudi.wallet.document.format.MsoMdocFormat
 import eu.europa.ec.eudi.wallet.document.format.SdJwtVcFormat
+import org.sprind.wallet.corelogic.model.AuthorizationValidity
+import org.sprind.wallet.corelogic.model.toAuthorizationValidity
 import eu.europa.ec.eudi.wallet.issue.openid4vci.DeferredIssueResult
 import eu.europa.ec.eudi.wallet.issue.openid4vci.IssueEvent
 import eu.europa.ec.eudi.wallet.issue.openid4vci.Offer
@@ -98,18 +100,24 @@ import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.analyticslogic.controller.TelemetryConstants
 import org.sprind.wallet.businesslogic.util.SpanAttributes
 import org.sprind.wallet.corelogic.config.PidConfigurationOverridesProvider
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.sprind.wallet.corelogic.controller.ReissueDocumentPartialState
 import org.sprind.wallet.corelogic.model.ProviderInfo
 import org.sprind.wallet.corelogic.model.toProviderInfo
+import org.sprind.wallet.corelogic.issuance.CustomTabAuthorizationHandler
 import org.sprind.wallet.corelogic.issuance.isExpiredAuthorization
 import org.sprind.wallet.corelogic.issuance.isGrantRejection
-import org.sprind.wallet.corelogic.issuance.isIssuerMetadataVerificationFailure
+import org.sprind.wallet.corelogic.issuance.isIssuerNotTrusted
+import org.sprind.wallet.corelogic.issuance.isIssuerNotVerified
+import org.sprind.wallet.corelogic.issuance.issuerTrustFailureReason
 import org.sprind.wallet.corelogic.securearea.RwscaCreateKeySettings
 import org.sprind.wallet.corelogic.securearea.RwscaSecureArea
 import org.sprind.wallet.networklogic.common.NetworkFailure
 import org.sprind.wallet.networklogic.common.toNetworkFailure
 import java.net.URLDecoder
+import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
 
@@ -117,6 +125,8 @@ private const val REISSUE_DOCUMENT_LOG_TAG = "reissueDocument: "
 private const val CREDENTIAL_CONFIG_ID_LOG_TAG = "CredentialConfigId"
 private const val ISSUANCE_EVENT_LOG_TAG = "IssuanceEvent"
 private const val PROVIDER_LOG_TAG = "ProviderRegistration"
+private const val ISSUER_TRUST_LOG_TAG = "IssuerTrust"
+private const val AUTHORIZATION_VALIDITY_LOG_TAG = "AuthorizationValidity"
 
 enum class IssuanceMethod {
     OPENID4VCI
@@ -168,7 +178,7 @@ sealed class IssueDocumentsPartialState {
         val errorMessage: String,
         /** The token endpoint rejected the grant, i.e. the transaction code was wrong. */
         val isGrantRejection: Boolean = false,
-        /** The issuer's signed metadata could not be verified; [errorMessage] says so. */
+        /** The issuer's signed metadata or the credential's signer could not be verified; [errorMessage] says so. */
         val isIssuerNotVerified: Boolean = false,
         /** Set when a request timed out or was rate limited (see [toNetworkFailure]). */
         val networkFailure: NetworkFailure? = null,
@@ -370,12 +380,19 @@ interface WalletCoreDocumentsController {
     /** The provider of an issued document from its issuer's current registration certificate, or null if not validated. */
     suspend fun resolveIssuerProvider(documentId: DocumentId): ProviderInfo?
 
+    /**
+     * When the authorization behind an issued document was first obtained and when it ends, as stored
+     * at issuance and not reset when new credentials are fetched with the refresh token. Null if it is
+     * not known, e.g. for a document issued before it was stored.
+     */
+    suspend fun getAuthorizationValidity(documentId: DocumentId): AuthorizationValidity?
+
     companion object {
         // The configuration IDs that we expect PID Provider to use for mdoc/SD-JWT versions of
         // PID - we decided in WD-2263 to recognize PIDs from these rather than from their
         // respective doctype (mdoc) or VCT (SD-JWT). These values may change over time.
-        val PID_CONFIGURATION_ID_MDOC = CredentialConfigurationIdentifier("pid-mso-mdoc_3")
-        val PID_CONFIGURATION_ID_SD_JWT = CredentialConfigurationIdentifier("pid-sd-jwt_3")
+        val PID_CONFIGURATION_ID_MDOC = CredentialConfigurationIdentifier("pid-mso-mdoc_4")
+        val PID_CONFIGURATION_ID_SD_JWT = CredentialConfigurationIdentifier("pid-sd-jwt_4")
 
         /** All known PID configuration IDs. Used for *detection* only
          *  (e.g. isPid checks, scoped-documents listing), NOT for choosing what to issue. */
@@ -404,9 +421,19 @@ interface WalletCoreDocumentsController {
             knownPidConfigurationIds: Set<CredentialConfigurationIdentifier>,
             pidIssuerUrl: String,
         ): Boolean =
-            configurationId in knownPidConfigurationIds ||
-                (formatType?.toDocumentIdentifier()?.isPid == true &&
-                    issuerId.trimEnd('/') == pidIssuerUrl.trimEnd('/'))
+            // Only the configured PID Provider may send the wallet down the rWSCA key path
+            // (WD-5560); a configuration ID or docType/vct alone is chosen by the issuer.
+            isPidIssuer(issuerId, pidIssuerUrl) &&
+                (configurationId in knownPidConfigurationIds ||
+                    formatType?.toDocumentIdentifier()?.isPid == true)
+
+        /**
+         * The one definition of "this issuer is the configured PID Provider", so the rWSCA key
+         * path ([isPidOffer]) and the KeyAttested DPoP / proof profile ([configForIssuer]) can
+         * never disagree. Tolerates a trailing slash on either side.
+         */
+        internal fun isPidIssuer(issuerId: String, pidIssuerUrl: String): Boolean =
+            issuerId.trimEnd('/') == pidIssuerUrl.trimEnd('/')
     }
 }
 
@@ -416,6 +443,7 @@ class WalletCoreDocumentsControllerImpl(
     private val walletCoreConfig: WalletCoreConfig,
     private val pidIssuerUrlProvider: () -> String,
     private val authorizationHandler: AusweisSdkAuthorizationHandler,
+    private val customTabAuthorizationHandler: CustomTabAuthorizationHandler,
     private val hardwareKeyStorageController: HardwareKeyStorageController,
     private val appAttestationController: AppAttestationController,
     private val logController: LogController,
@@ -423,13 +451,14 @@ class WalletCoreDocumentsControllerImpl(
     private val telemetry: Telemetry,
     private val pidConfigurationOverridesProvider: PidConfigurationOverridesProvider,
     private val activityLog: ActivityLogRepository,
+    private val reissuanceTracker: ReissuanceTracker,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : WalletCoreDocumentsController {
     /**
      * The PID issuer, read on every use rather than once at construction: dev and sandbox builds can
      * point the wallet at another PID provider at runtime (debug config), and this singleton outlives
      * that change. A stale value would treat the new PID provider as a non-PID issuer, dropping the
-     * eID [authorizationHandler] so the authorization opens in the browser.
+     * eID [authorizationHandler] so the authorization opens in a Custom Tab.
      */
     private val pidIssuerUrl: String
         get() = pidIssuerUrlProvider()
@@ -523,17 +552,42 @@ class WalletCoreDocumentsControllerImpl(
     private val documentErrorMessage
         get() = resourceProvider.getString(R.string.issuance_generic_error)
 
+    private val issuerNotVerifiedErrorMessage
+        get() = resourceProvider.getString(R.string.issuance_issuer_not_verified_error)
+
     private fun Throwable.issuanceErrorMessage(fallback: String): String =
-        if (isIssuerMetadataVerificationFailure()) {
-            resourceProvider.getString(R.string.issuance_issuer_not_verified_error)
+        if (isIssuerNotVerified()) {
+            issuerNotVerifiedErrorMessage
         } else {
             fallback
         }
 
+    private fun logIssuerNotTrusted(name: String, documentId: DocumentId, cause: Throwable) {
+        logController.e(ISSUER_TRUST_LOG_TAG) {
+            "$name ($documentId) discarded, its issuer is not trusted: ${cause.issuerTrustFailureReason()}"
+        }
+    }
+
+    /**
+     * wallet-core reports a rejected deferred credential without deleting the deferred document. Its
+     * results arrive on the main thread, so the storage delete runs on the issuance scope instead.
+     */
+    private fun deleteRejectedDeferredDocument(documentId: DocumentId) {
+        issuanceEventScope.launch {
+            eudiWallet.deleteDocumentById(documentId)
+                .kotlinResult
+                .onFailure { error ->
+                    logController.e(ISSUER_TRUST_LOG_TAG) {
+                        "Could not delete the rejected deferred document $documentId: ${error.message}"
+                    }
+                }
+        }
+    }
+
     private fun Throwable.toIssueDocumentsFailure(fallback: String) = IssueDocumentsPartialState.Failure(
         errorMessage = issuanceErrorMessage(fallback),
         isGrantRejection = isGrantRejection(),
-        isIssuerNotVerified = isIssuerMetadataVerificationFailure(),
+        isIssuerNotVerified = isIssuerNotVerified(),
         networkFailure = toNetworkFailure(),
         isAuthorizationExpired = isExpiredAuthorization(),
     )
@@ -674,6 +728,20 @@ class WalletCoreDocumentsControllerImpl(
                 .onFailure { logController.w(PROVIDER_LOG_TAG) { "issuer provider registration: ${it.message}" } }
                 .getOrNull()
                 .toProviderInfo()
+        }
+
+    override suspend fun getAuthorizationValidity(documentId: DocumentId): AuthorizationValidity? =
+        withContext(dispatcher) {
+            val manager = getDocumentById(documentId)?.issuerMetadata?.credentialIssuerIdentifier
+                ?.let(::getManagerForIssuer)
+                ?: return@withContext null
+            manager.getAuthorizationInfo(documentId)
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    logController.w(AUTHORIZATION_VALIDITY_LOG_TAG) { "authorization validity: ${it.message}" }
+                }
+                .getOrNull()
+                ?.toAuthorizationValidity()
         }
 
     private fun pidConfigurationOverrides(): Pair<CredentialConfigurationIdentifier?, CredentialConfigurationIdentifier?> {
@@ -1100,6 +1168,14 @@ class WalletCoreDocumentsControllerImpl(
                     onIssueResult = { deferredIssuanceResult ->
                         when (deferredIssuanceResult) {
                             is DeferredIssueResult.DocumentFailed -> {
+                                if (deferredIssuanceResult.cause.isIssuerNotTrusted()) {
+                                    logIssuerNotTrusted(
+                                        deferredIssuanceResult.name,
+                                        deferredIssuanceResult.documentId,
+                                        deferredIssuanceResult.cause,
+                                    )
+                                    deleteRejectedDeferredDocument(deferredIssuanceResult.documentId)
+                                }
                                 trySendBlocking(
                                     IssueDeferredDocumentPartialState.Failed(
                                         documentId = deferredIssuanceResult.documentId,
@@ -1165,56 +1241,102 @@ class WalletCoreDocumentsControllerImpl(
         close()
     }
 
+    /** Answers [cancel] unless [block] got to answer wallet-core, which otherwise waits forever. */
+    private fun ProducerScope<ReissueDocumentPartialState>.launchReissueEventHandler(
+        cancel: () -> Unit,
+        block: suspend () -> Boolean,
+    ) {
+        var answered = false
+        launch { answered = block() }.invokeOnCompletion {
+            if (!answered) runCatching(cancel).onFailure { logController.e(REISSUE_DOCUMENT_LOG_TAG, it) }
+        }
+    }
+
     // Handles OpenId4VciManager events during re-issuance
     private fun ProducerScope<ReissueDocumentPartialState>.onIssueEvent(
         documentId: DocumentId,
-    ): OpenId4VciManager.OnIssueEvent = { event ->
-        when (event) {
-            is IssueEvent.DocumentRequiresCreateSettings -> {
-                launch {
-                    handleDocumentRequiresCreateSettings(event)
+        reissuance: ReissuanceTracker.Token,
+    ): OpenId4VciManager.OnIssueEvent {
+        // wallet-core delivers every event on the main thread, so plain flags are enough.
+        var documentFailed = false
+        var issuerNotTrusted = false
+        return OpenId4VciManager.OnIssueEvent { event ->
+            when (event) {
+                is IssueEvent.DocumentRequiresCreateSettings -> {
+                    launchReissueEventHandler(
+                        cancel = { event.cancelIssuance("No key settings for the re-issuance") },
+                    ) {
+                        handleDocumentRequiresCreateSettings(event)
+                        true
+                    }
                 }
-            }
 
-            is IssueEvent.DocumentRequiresUserAuth -> {
-                launch {
-                    handleDocumentRequiresUserAuth(event) { crypto, resultHandler ->
-                        trySendBlocking(
-                            ReissueDocumentPartialState.UserAuthRequired(
-                                crypto = crypto,
-                                resultHandler = resultHandler,
-                            )
+                is IssueEvent.DocumentRequiresUserAuth -> {
+                    launchReissueEventHandler(cancel = { event.cancel(null) }) {
+                        var delivered = false
+                        handleDocumentRequiresUserAuth(event) { crypto, resultHandler ->
+                            delivered = trySendBlocking(
+                                ReissueDocumentPartialState.UserAuthRequired(
+                                    crypto = crypto,
+                                    resultHandler = resultHandler,
+                                )
+                            ).isSuccess
+                        }
+                        delivered
+                    }
+                }
+
+                is IssueEvent.Failure -> {
+                    reissuanceTracker.end(reissuance)
+                    val cause = event.cause
+                    val errorMessage = cause.message.toString()
+                    logController.d(REISSUE_DOCUMENT_LOG_TAG) {
+                        if (cause is ReissuanceAuthorizationException) {
+                            "Re-issuance of $documentId needs user authorization: $errorMessage"
+                        } else {
+                            "Re-issuance of $documentId failed: $errorMessage"
+                        }
+                    }
+                    trySendBlocking(
+                        ReissueDocumentPartialState.Failure(
+                            errorMessage = errorMessage,
+                            refreshRejected = cause is ReissuanceAuthorizationException,
                         )
-                    }
+                    )
+                    close()
                 }
-            }
 
-            is IssueEvent.Failure -> {
-                val cause = event.cause
-                val errorMessage = cause.message.toString()
-                logController.d(REISSUE_DOCUMENT_LOG_TAG) {
-                    if (cause is ReissuanceAuthorizationException) {
-                        "Re-issuance of $documentId needs user authorization: $errorMessage"
+                is IssueEvent.Finished -> {
+                    reissuanceTracker.end(reissuance)
+                    // When nothing replaced the document it is kept: reporting success would drop its id.
+                    val state = when {
+                        event.issuedDocuments.isNotEmpty() || !documentFailed ->
+                            ReissueDocumentPartialState.Success(event.issuedDocuments)
+
+                        issuerNotTrusted ->
+                            ReissueDocumentPartialState.Failure(errorMessage = issuerNotVerifiedErrorMessage)
+
+                        else -> ReissueDocumentPartialState.Failure(errorMessage = documentErrorMessage)
+                    }
+                    trySendBlocking(state)
+                    close()
+                }
+
+                is IssueEvent.DocumentFailed -> {
+                    documentFailed = true
+                    if (event.cause.isIssuerNotTrusted()) {
+                        issuerNotTrusted = true
+                        logIssuerNotTrusted(event.name, event.documentId, event.cause)
                     } else {
-                        "Re-issuance of $documentId failed: $errorMessage"
+                        logController.d("IssueEvent:") { "$event" }
                     }
                 }
-                trySendBlocking(
-                    ReissueDocumentPartialState.Failure(errorMessage = errorMessage)
-                )
-                close()
-            }
 
-            is IssueEvent.Finished -> {
-                trySendBlocking(ReissueDocumentPartialState.Success(event.issuedDocuments))
-                close()
-            }
-
-            is IssueEvent.Started,
-            is IssueEvent.DocumentIssued,
-            is IssueEvent.DocumentFailed,
-            is IssueEvent.DocumentDeferred -> {
-                logController.d("IssueEvent:") { "$event" }
+                is IssueEvent.Started,
+                is IssueEvent.DocumentIssued,
+                is IssueEvent.DocumentDeferred -> {
+                    logController.d("IssueEvent:") { "$event" }
+                }
             }
         }
     }
@@ -1234,6 +1356,28 @@ class WalletCoreDocumentsControllerImpl(
         // issuance.resume.failed in the WD-3753 e2e run).
         trySendBlocking(ReissueDocumentPartialState.InProgress)
 
+        // Ended on wallet-core's Finished or Failure: it goes on after this flow has closed.
+        val reissuance = reissuanceTracker.begin()
+        var handedToWalletCore = false
+        try {
+            handedToWalletCore = startReissue(document, manager, reissuance)
+        } finally {
+            if (!handedToWalletCore) reissuanceTracker.end(reissuance)
+        }
+
+        awaitClose()
+    }.safeAsync {
+        ReissueDocumentPartialState.Failure(
+            errorMessage = it.localizedMessage ?: documentErrorMessage
+        )
+    }
+
+    /** @return false if wallet-core never got the re-issuance. */
+    private suspend fun ProducerScope<ReissueDocumentPartialState>.startReissue(
+        document: IssuedDocument,
+        manager: OpenId4VciManager,
+        reissuance: ReissuanceTracker.Token,
+    ): Boolean {
         // Only the PID/RWSCA issuer needs a wallet instance attestation on re-issuance: its config
         // uses ClientAuthenticationType.None (credential proofs stay key-attested without WIA — see
         // WD-2143 / issue #358) yet its /token still requires OAuth client attestation. Other
@@ -1247,7 +1391,7 @@ class WalletCoreDocumentsControllerImpl(
                         sendReissueError(R.string.issuance_generic_error) {
                             "Wallet attestation failed: ${result.errorCode}"
                         }
-                        return@callbackFlow
+                        return false
                     }
                 }
 
@@ -1260,21 +1404,16 @@ class WalletCoreDocumentsControllerImpl(
                 walletWiaPopPublicKey = attestationSpec.wiWiaPopKeyPair.public,
                 walletWiaPopPrivateKey = attestationSpec.wiWiaPopKeyPair.private,
                 allowAuthorizationFallback = false,
-                onIssueEvent = onIssueEvent(document.id),
+                onIssueEvent = onIssueEvent(document.id, reissuance),
             )
         } else {
             manager.reissueDocument(
                 documentId = document.id,
                 allowAuthorizationFallback = false,
-                onIssueEvent = onIssueEvent(document.id),
+                onIssueEvent = onIssueEvent(document.id, reissuance),
             )
         }
-
-        awaitClose()
-    }.safeAsync {
-        ReissueDocumentPartialState.Failure(
-            errorMessage = it.localizedMessage ?: documentErrorMessage
-        )
+        return true
     }
     // END EUDI-added
 
@@ -1307,7 +1446,13 @@ class WalletCoreDocumentsControllerImpl(
         }
 
         try {
-            getManagerForIssuer(issuerUrl).resumeWithAuthorization(uri)
+            // Decided by the handler that waits rather than by the issuer: dev and sandbox builds can
+            // switch the PID issuer between the start of the authorization and its redirect.
+            if (customTabAuthorizationHandler.isAwaitingRedirect) {
+                customTabAuthorizationHandler.resumeWithUri(uri.toUri())
+            } else {
+                getManagerForIssuer(issuerUrl).resumeWithAuthorization(uri)
+            }
         } catch (e: Exception) {
             logController.e("Failed to resume OpenID4VCI authorization for issuer: $issuerUrl", e)
             recordResumeFailure("resume_threw", uri, e)
@@ -1404,7 +1549,8 @@ class WalletCoreDocumentsControllerImpl(
                 walletAttestation = walletInstanceAttestationSpec.wbWiaJwt,
                 walletWiaPopPublicKey = walletInstanceAttestationSpec.wiWiaPopKeyPair.public,
                 walletWiaPopPrivateKey = walletInstanceAttestationSpec.wiWiaPopKeyPair.private,
-                onIssueEvent = issuanceCallback()
+                // The PID formats belong together: a partial PID is not kept (WD-5474)
+                onIssueEvent = issuanceCallback(discardPartialIssuance = true)
             )
 
             awaitClose()
@@ -1412,21 +1558,57 @@ class WalletCoreDocumentsControllerImpl(
             it.toIssueDocumentsFailure(documentErrorMessage)
         }
 
+    /**
+     * @param discardPartialIssuance Treats an issuance that did not issue every document as failed:
+     * the documents it did store are deleted, and it is reported as a [IssueDocumentsPartialState.Failure]
+     * once, by the first failure reported. For documents that are only useful together, like the
+     * formats of the PID.
+     *
+     * Wallet-core contract (core/wallet-core, `DefaultOpenId4VciManager.doIssue` and
+     * `ProcessResponse.process`): a document that fails while its response is processed is reported
+     * as a [IssueEvent.Failure], the other documents are still stored, and [IssueEvent.Finished]
+     * follows. Any other failure ends the issuance with a [IssueEvent.Failure] and no
+     * [IssueEvent.Finished]: before the request is sent (authorization, key creation, a cancelled
+     * [IssueEvent.DocumentRequiresCreateSettings]) nothing is stored yet, but a failure after
+     * [IssueEvent.DocumentRequiresUserAuth] can follow documents already stored. So what was stored
+     * is deleted on [IssueEvent.Failure] already, and what was stored after it on [IssueEvent.Finished].
+     */
     private fun ProducerScope<IssueDocumentsPartialState>.issuanceCallback(
         requiresConsentGate: Boolean = false,
+        discardPartialIssuance: Boolean = false,
     ): OpenId4VciManager.OnIssueEvent {
 
         var totalDocumentsToBeIssued = 0
+        // Failures are reported from wallet-core's thread and from issuanceEventScope.
+        val failureReported = AtomicBoolean(false)
+        val discardedDocuments: MutableSet<DocumentId> = Collections.synchronizedSet(mutableSetOf())
         val nonIssuedDocuments: MutableMap<FormatType, String> = mutableMapOf()
+        var issuerNotTrusted = false
         val deferredDocuments: MutableMap<DocumentId, FormatType> = mutableMapOf()
         val issuedDocuments: MutableMap<DocumentId, FormatType> = mutableMapOf()
         var consentGatePending = requiresConsentGate
         var issuerRegistration: RegistrationCertificateResult? = null
 
+        fun reportFailure(state: IssueDocumentsPartialState) {
+            // The first failure says why, e.g. that the user has to wait before retrying; the
+            // generic ones that follow it (wallet-core reports the cancelled issuance, too) would
+            // replace it.
+            if (!failureReported.compareAndSet(false, true) && discardPartialIssuance) return
+            trySendBlocking(state)
+            _issuanceState.tryEmit(state)
+        }
+
+        fun discard(documentIds: Collection<DocumentId>) =
+            deleteIssuedDocuments(documentIds.filter { discardedDocuments.add(it) })
+
         val listener = OpenId4VciManager.OnIssueEvent { event ->
             when (event) {
                 is IssueEvent.DocumentFailed -> {
                     nonIssuedDocuments[event.docType] = event.name
+                    if (event.cause.isIssuerNotTrusted()) {
+                        issuerNotTrusted = true
+                        logIssuerNotTrusted(event.name, event.documentId, event.cause)
+                    }
                 }
 
                 is IssueEvent.DocumentRequiresCreateSettings -> {
@@ -1448,7 +1630,10 @@ class WalletCoreDocumentsControllerImpl(
                     } else {
                         // See issuanceEventScope: the producer scope may already be
                         // cancelled for the remaining documents of a consent-gated offer.
-                        launchIssuanceEventHandler(cancelIssuance = { event.cancelIssuance() }) {
+                        launchIssuanceEventHandler(
+                            cancelIssuance = { event.cancelIssuance() },
+                            reportFailure = ::reportFailure,
+                        ) {
                             issuerRegistration = event.offeredDocument.offer.issuerRegistration
                             // BEGIN EUDI-changed
                             handleDocumentRequiresCreateSettings(event)
@@ -1460,7 +1645,10 @@ class WalletCoreDocumentsControllerImpl(
                 is IssueEvent.DocumentRequiresUserAuth -> {
                     // See issuanceEventScope: after the consent gate the producer scope is
                     // cancelled, so a plain launch {} here would never run.
-                    launchIssuanceEventHandler(cancelIssuance = { event.cancel(null) }) {
+                    launchIssuanceEventHandler(
+                        cancelIssuance = { event.cancel(null) },
+                        reportFailure = ::reportFailure,
+                    ) {
                         // BEGIN EUDI-changed
                         handleDocumentRequiresUserAuth(event) { crypto, resultHandler ->
                             val state = IssueDocumentsPartialState.UserAuthRequired(
@@ -1478,12 +1666,20 @@ class WalletCoreDocumentsControllerImpl(
                 }
 
                 is IssueEvent.Failure -> {
-                    val state = event.cause.toIssueDocumentsFailure(documentErrorMessage)
-                    trySendBlocking(state)
-                    _issuanceState.tryEmit(state)
+                    // Finished may never come (see the contract above), so do not wait for it.
+                    if (discardPartialIssuance) discard(issuedDocuments.keys + deferredDocuments.keys)
+                    reportFailure(event.cause.toIssueDocumentsFailure(documentErrorMessage))
                 }
 
                 is IssueEvent.Finished -> {
+
+                    // Before the deferred check: a deferred format next to a failed one is still a
+                    // partial PID. Finished counts the deferred documents as issued.
+                    if (discardPartialIssuance && event.issuedDocuments.size != totalDocumentsToBeIssued) {
+                        discard(event.issuedDocuments)
+                        reportFailure(IssueDocumentsPartialState.Failure(errorMessage = documentErrorMessage))
+                        return@OnIssueEvent
+                    }
 
                     if (deferredDocuments.isNotEmpty()) {
                         val state = IssueDocumentsPartialState.DeferredSuccess(deferredDocuments)
@@ -1492,9 +1688,13 @@ class WalletCoreDocumentsControllerImpl(
                         return@OnIssueEvent
                     }
 
+                    // A rejected PID shows as a failure only when nothing else was issued: the PID
+                    // Provider issues PIDs alone. If a rogue offer bundles a PID with other
+                    // credentials, the PID is still discarded and listed among the non-issued ones.
                     if (event.issuedDocuments.isEmpty()) {
                         val state = IssueDocumentsPartialState.Failure(
-                            errorMessage = documentErrorMessage
+                            errorMessage = if (issuerNotTrusted) issuerNotVerifiedErrorMessage else documentErrorMessage,
+                            isIssuerNotVerified = issuerNotTrusted,
                         )
                         trySendBlocking(state)
                         _issuanceState.tryEmit(state)
@@ -1543,9 +1743,13 @@ class WalletCoreDocumentsControllerImpl(
      * [IssueDocumentsPartialState.Failure] on both this flow and [issuanceState]
      * (the authorization-code flow awaits the outcome there after consent), and
      * wallet-core is unblocked via [cancelIssuance] instead of staying suspended.
+     *
+     * @param reportFailure Reports the failure; the issuance callback's own, so that it knows a
+     * failure was reported.
      */
     private fun ProducerScope<IssueDocumentsPartialState>.launchIssuanceEventHandler(
         cancelIssuance: () -> Unit,
+        reportFailure: (IssueDocumentsPartialState) -> Unit,
         block: suspend () -> Unit,
     ) {
         issuanceEventScope.launch {
@@ -1555,9 +1759,7 @@ class WalletCoreDocumentsControllerImpl(
                 throw e
             } catch (e: Exception) {
                 logController.e(ISSUANCE_EVENT_LOG_TAG, e)
-                val state = e.toIssueDocumentsFailure(documentErrorMessage)
-                trySendBlocking(state)
-                _issuanceState.tryEmit(state)
+                reportFailure(e.toIssueDocumentsFailure(documentErrorMessage))
                 runCatching(cancelIssuance).onFailure {
                     logController.e(ISSUANCE_EVENT_LOG_TAG, it)
                 }
@@ -1565,9 +1767,9 @@ class WalletCoreDocumentsControllerImpl(
         }
     }
 
-    private fun IssueEvent.DocumentRequiresCreateSettings.cancelIssuance() = when (this) {
-        is IssueEvent.DocumentRequiresCreateSettings.MandatoryReusePolicy -> cancel(null)
-        is IssueEvent.DocumentRequiresCreateSettings.OptionalReusePolicy -> cancel(null)
+    private fun IssueEvent.DocumentRequiresCreateSettings.cancelIssuance(reason: String? = null) = when (this) {
+        is IssueEvent.DocumentRequiresCreateSettings.MandatoryReusePolicy -> cancel(reason)
+        is IssueEvent.DocumentRequiresCreateSettings.OptionalReusePolicy -> cancel(reason)
     }
 
     /** Keeps the links of the issuance entry, the issuer's registration is not stored with the credential. */
@@ -1585,6 +1787,30 @@ class WalletCoreDocumentsControllerImpl(
                 credentials = listOf(document.toActivityCredential(withHeldClaims = true)),
             )
         )
+    }
+
+    /**
+     * Deletes the documents an issuance stored before it was found to be partial (see
+     * `discardPartialIssuance`). It is not the user deleting them, so no activity is recorded.
+     *
+     * Deleting a document also deletes its credentials' keys (multipaz `Document.deleteDocument`
+     * clears each credential, which calls `SecureArea.deleteKey`). For the PID that is
+     * [RwscaSecureArea.deleteKey]: the wrapped key only exists on the device, so nothing is left
+     * behind in the rWSCA.
+     *
+     * A failed delete leaves a document the user was told was not issued, so it is reported to
+     * telemetry, not only logged.
+     */
+    private fun deleteIssuedDocuments(documentIds: List<DocumentId>) {
+        documentIds.forEach { documentId ->
+            eudiWallet.deleteDocumentById(documentId).kotlinResult.onFailure {
+                logController.e(ISSUANCE_EVENT_LOG_TAG, it)
+                telemetry.logEvent(
+                    "issuance.partial_discard.failed",
+                    SpanAttributes.of("reason" to it.javaClass.simpleName),
+                )
+            }
+        }
     }
 
     private fun recordIssuance(
@@ -1734,7 +1960,7 @@ class WalletCoreDocumentsControllerImpl(
         if (!BuildConfig.ENABLE_EAA_BIOMETRICS && BuildConfig.FLAVOR == BuildConfig.FLAVOR_NAME_DEV)
             return
 
-        setUseStrongBox(eudiWallet.config.useStrongBoxForKeys)
+        setUseStrongBox(eudiWallet.keyProtectionState.useStrongBox)
         setUserAuthenticationRequired(
             required = true,
             timeout = 30.seconds,
@@ -1838,7 +2064,8 @@ class WalletCoreDocumentsControllerImpl(
      * to a configuration selected by [fallbackConfig] — which inspects the
      * authorization server metadata (when available) to decide whether Wallet
      * Instance Attestation client authentication is required. PID issuers keep
-     * the [authorizationHandler], while non-PID issuers clear it.
+     * the [authorizationHandler], while non-PID issuers authorize in a Custom Tab
+     * through [customTabAuthorizationHandler].
      *
      * @throws IllegalArgumentException when no exact or fallback issuer
      *   configuration is available.
@@ -1851,7 +2078,7 @@ class WalletCoreDocumentsControllerImpl(
         val issuerConfig = staticConfigFor(configs, httpsUrl)
             ?: fallbackConfig(configs, httpsUrl, authorizationServerMetadata)
 
-        return if (httpsUrl == pidIssuerUrl) {
+        return if (WalletCoreDocumentsController.isPidIssuer(httpsUrl, pidIssuerUrl)) {
             issuerConfig.copy(authorizationHandler = authorizationHandler)
         } else {
             // Non-PID issuers must not use the PID's KeyAttested DPoP config — that flow
@@ -1871,7 +2098,7 @@ class WalletCoreDocumentsControllerImpl(
             // Trust Evidence, keeps the attestation proof - which is why this is set here and not
             // globally.
             issuerConfig.copy(
-                authorizationHandler = null,
+                authorizationHandler = customTabAuthorizationHandler,
                 dpopConfig = walletCoreConfig.defaultDPopConfig,
                 issuanceProofProfile = jwtProofWithoutKeyAttestationOnly(issuerConfig.issuanceProofProfile),
             )

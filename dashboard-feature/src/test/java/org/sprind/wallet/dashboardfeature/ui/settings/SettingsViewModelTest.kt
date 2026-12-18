@@ -108,7 +108,11 @@ class SettingsViewModelTest {
                             SettingsMenuEntry.IMPRINT,
                         )
                     )
-                    if (debugConfigAvailable) add(SettingsMenuEntry.DEBUG_CONFIG)
+                    if (debugConfigAvailable) {
+                        add(SettingsMenuEntry.DEBUG_CONFIG)
+                        add(SettingsMenuEntry.RATE_LIMITS)
+                        add(SettingsMenuEntry.MDVM_ERRORS)
+                    }
                 },
                 entries,
             )

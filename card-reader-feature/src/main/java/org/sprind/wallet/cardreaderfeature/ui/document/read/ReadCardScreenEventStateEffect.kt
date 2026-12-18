@@ -41,7 +41,6 @@ import org.sprind.wallet.cardreaderfeature.ui.document.consent.EidConsent
 import org.sprind.wallet.uilogic.component.CodeEntryBuffer
 import org.sprind.wallet.uilogic.component.CodeEntryState
 import org.sprind.wallet.uilogic.component.CodeLength
-import org.sprind.wallet.uilogic.component.CredentialAttribute
 import java.util.Locale
 import org.sprind.wallet.corelogic.model.ProviderInfo
 
@@ -86,7 +85,6 @@ data class State(
     val isBottomSheetOpen: Boolean = false,
     val isCancelFlowDialogVisible: Boolean = false,
     val isRejectIssuanceDialogVisible: Boolean = false,
-    val issuedCredentialAttributes: List<CredentialAttribute> = emptyList(),
     /** What the eID service provider asks to read and its certificate, once the SDK has reported them. */
     val eidConsent: EidConsent? = null,
     /** The PID provider from its validated registration certificate, null until resolved or when it has none. */
@@ -166,6 +164,18 @@ sealed class Event : ViewEvent {
     data object TransportPinLetter : Event()
     data object StartTransportPin : Event()
     data object OnEnterCanButtonPress : Event()
+
+    /** Moves on from the CAN success screen to the warning that the next PIN is the last try. */
+    data object OnContinueToLastTryClick : Event()
+
+    /** Moves on from the last try warning to the entry of the PIN the flow asks for. */
+    data object OnEnterLastTryPinClick : Event()
+
+    /** Leaves for the AusweisApp, where the PUK unblocks the PIN; the destination is named first. */
+    data object OnOpenAusweisAppClick : Event()
+
+    /** Starts the eID flow over from its first question, once the PIN is unblocked in the AusweisApp. */
+    data object OnRestartAfterPinBlockedClick : Event()
     data object OnTransportPinUpdate : Event()
     data object OnPinUpdate : Event()
     data object OnCanUpdate : Event()
@@ -190,8 +200,8 @@ sealed class Event : ViewEvent {
      * on the others.
      */
     data object OnToolbarHelpClick : Event()
-    data object CitizenOfficeRedirectConfirmed : Event()
-    data object CitizenOfficeRedirectDismissed : Event()
+    data object RedirectConfirmed : Event()
+    data object RedirectDismissed : Event()
     /**
      * The scan was asked for. NFC is only needed from here on, so this is where the flow checks it
      * and sends the user to the system settings when it is off.
@@ -234,9 +244,6 @@ sealed class Event : ViewEvent {
 
     /** Keeps the flow where it is and takes the cancel question off screen. */
     data object DismissCancelFlowDialog : Event()
-
-    /** The credential card on the consent screen was tapped: show what it holds. */
-    data object OnCredentialDetailsClick : Event()
 
     /** "Reject" was pressed. Like the toolbar's X it only raises the question; [Close] answers it. */
     data object OnRejectIssuanceClick : Event()

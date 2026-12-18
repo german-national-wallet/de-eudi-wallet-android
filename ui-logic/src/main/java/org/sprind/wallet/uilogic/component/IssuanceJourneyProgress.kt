@@ -66,7 +66,7 @@ fun IssuanceJourneyProgress(
         totalSteps = IssuanceJourneyStep.TOTAL,
         currentStepCompleted = stepCompleted,
         contentDescription = stringResource(
-            R.string.content_description_step_progress,
+            R.string.pid_issuance_data_consent_progress_a11y,
             step.number,
             IssuanceJourneyStep.TOTAL,
         ),

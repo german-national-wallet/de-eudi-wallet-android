@@ -86,6 +86,7 @@ class MdvmControllerTest {
     private val mdvmToken = "fake mdvm_token for test"
     private val mdvmErrorResponse = MdvmErrorResponse(code = "fake error for test")
     private val mdvmError = mdvmErrorResponse.toMdvmError()
+    private val accountRevoked = MdvmErrorResponse(code = "ACCOUNT_REVOKED", traceId = "fake trace id for test")
     private val wiMdvmAuthKeysAlias = AndroidMdvmKeyManager.WI_MDVM_AUTH_KEYS_ALIAS
     private val wiMdvmReattestKeysAlias = AndroidMdvmKeyManager.WI_MDVM_REATTEST_KEYS_ALIAS
     @Mock private lateinit var environmentConfig: EnvironmentConfig
@@ -344,6 +345,54 @@ class MdvmControllerTest {
         )
     }
 
+    // The self-lock acts on ACCOUNT_REVOKED, which only the renewal's signed responses may carry.
+
+    @Test
+    fun `an ACCOUNT_REVOKED from the unsigned challenge before register is an UNKNOWN error`() =
+        runTest {
+            whenever(mdvmApiClient.challenge(anyOrNull())).thenReturn(
+                ApiResult.Failure(
+                    accountRevoked
+                )
+            )
+
+            val result = subject.register() as ApiResult.Failure
+
+            assertEquals(MdvmErrorType.UNKNOWN, result.error.type)
+        }
+
+    @Test
+    fun `an ACCOUNT_REVOKED from the unsigned challenge before renewal is an UNKNOWN error`() =
+        runTest {
+            whenever(mdvmApiClient.challenge(anyOrNull())).thenReturn(
+                ApiResult.Failure(
+                    accountRevoked
+                )
+            )
+
+            val result = subject.renewal(mdvmWiId, wiMdvmAuthKeysAlias) as ApiResult.Failure
+
+            assertEquals(MdvmErrorType.UNKNOWN, result.error.type)
+        }
+
+    @Test
+    fun `an ACCOUNT_REVOKED from the unsigned register is an UNKNOWN error`() = runTest {
+        setupHappyPathForRegister(registerResponse = ApiResult.Failure(accountRevoked))
+
+        val result = subject.register() as ApiResult.Failure
+
+        assertEquals(MdvmErrorType.UNKNOWN, result.error.type)
+    }
+
+    @Test
+    fun `an ACCOUNT_REVOKED from the signed renewal is passed on`() = runTest {
+        setupHappyPathForRenewal(renewalResponse = ApiResult.Failure(accountRevoked))
+
+        val result = subject.renewal(mdvmWiId, wiMdvmAuthKeysAlias) as ApiResult.Failure
+
+        assertEquals(MdvmErrorType.ACCOUNT_REVOKED, result.error.type)
+    }
+
     @Test
     fun `renewal calls getExistingAuthKeys not createAuthKeys`() = runTest {
         setupHappyPathForRenewal()
@@ -485,7 +534,7 @@ class MdvmControllerTest {
     }
 
     @Test
-    fun `register asks for no RASP challenge and sends no RASP fields without a key id`() = runTest {
+    fun `register asks for no RASP challenge and sends an empty response without a key id`() = runTest {
         setupHappyPathForRegister()
 
         subject.register()
@@ -494,7 +543,7 @@ class MdvmControllerTest {
         verify(raspManager, never()).respond(any())
         val request = captureRegisterRequest()
         assertEquals(null, request.wi_rasp_symk_kid)
-        assertEquals(null, request.wi_rasp_response)
+        assertEquals("", request.wi_rasp_response)
     }
 
     @Test
@@ -527,7 +576,7 @@ class MdvmControllerTest {
     }
 
     @Test
-    fun `register warns and sends no RASP fields when the key id gets no RASP challenge`() =
+    fun `register warns and sends the key id with an empty response when it gets no RASP challenge`() =
         runTest {
             configuredRaspKeyId = raspKeyId
             setupHappyPathForRegister(raspChallengeResponse = null)
@@ -537,8 +586,8 @@ class MdvmControllerTest {
             verify(raspManager, never()).respond(any())
             verify(logController).w(any(), any())
             val request = captureRegisterRequest()
-            assertEquals(null, request.wi_rasp_symk_kid)
-            assertEquals(null, request.wi_rasp_response)
+            assertEquals(raspKeyId, request.wi_rasp_symk_kid)
+            assertEquals("", request.wi_rasp_response)
         }
 
     @Test
@@ -550,7 +599,25 @@ class MdvmControllerTest {
         verify(raspManager, never()).respond(any())
         val request = captureRegisterRequest()
         assertEquals(null, request.wi_rasp_symk_kid)
-        assertEquals(null, request.wi_rasp_response)
+        assertEquals("", request.wi_rasp_response)
+    }
+
+    @Test
+    fun `renewal sends an empty RASP response without a key id`() = runTest {
+        setupHappyPathForRenewal()
+
+        subject.renewal(mdvmWiId, wiMdvmAuthKeysAlias)
+
+        verify(mdvmApiClient).challenge(null)
+        val requestCaptor = argumentCaptor<MdvmRenewalRequest>()
+        verify(doubleSigningApiClient).renewal(
+            request = requestCaptor.capture(),
+            mdvmWiId = any(),
+            authChallenge = any(),
+            skipIntegrityChecks = any(),
+        )
+        assertEquals(null, requestCaptor.firstValue.wi_rasp_symk_kid)
+        assertEquals("", requestCaptor.firstValue.wi_rasp_response)
     }
 
     @Test
@@ -571,6 +638,26 @@ class MdvmControllerTest {
         )
         assertEquals(raspKeyId, requestCaptor.firstValue.wi_rasp_symk_kid)
         assertEquals(raspResponse, requestCaptor.firstValue.wi_rasp_response)
+    }
+
+    @Test
+    fun `renewal sends the RASP key id with an empty response when there is no answer`() = runTest {
+        configuredRaspKeyId = raspKeyId
+        setupHappyPathForRenewal(raspChallengeResponse = raspChallenge)
+        whenever(raspManager.respond(raspChallenge)).thenReturn(null)
+
+        subject.renewal(mdvmWiId, wiMdvmAuthKeysAlias)
+
+        verify(logController).w(any(), any())
+        val requestCaptor = argumentCaptor<MdvmRenewalRequest>()
+        verify(doubleSigningApiClient).renewal(
+            request = requestCaptor.capture(),
+            mdvmWiId = any(),
+            authChallenge = any(),
+            skipIntegrityChecks = any(),
+        )
+        assertEquals(raspKeyId, requestCaptor.firstValue.wi_rasp_symk_kid)
+        assertEquals("", requestCaptor.firstValue.wi_rasp_response)
     }
 
     private suspend fun captureRegisterRequest(): MdvmRegisterRequest {

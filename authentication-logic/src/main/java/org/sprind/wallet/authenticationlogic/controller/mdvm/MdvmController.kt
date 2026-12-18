@@ -74,7 +74,7 @@ internal class MdvmControllerImpl(
         val challengeNonce: ByteString,
         val skipIntegrityChecks: MdvmSkipIntegrityChecksHeaderValue,
         val raspKeyId: String?,
-        val raspResponse: String?,
+        val raspResponse: String,
     )
 
     /**
@@ -85,22 +85,23 @@ internal class MdvmControllerImpl(
         val challengeResponse: MdvmApiResult<MdvmChallengeResponse> =
             mdvmApiClient.challenge(requestedRaspKeyId)
         if (challengeResponse is ApiResult.Failure) {
-            return ApiResult.Failure(challengeResponse.error.toMdvmError())
+            return ApiResult.Failure(
+                challengeResponse.error.toMdvmError().withoutUnsignedRevocation()
+            )
         }
         val challenge = (challengeResponse as ApiResult.Success).response
         // This is a SignedJWT (serialized to String) with claims "iat" and "nonce".
         val mdvmAuthChallengeJwt = challenge.mdvm_auth_challenge
         val challengeNonce = mdvmAuthChallengeJwt.encodeUtf8().sha256()
-        // Without an answer (unprotected build) the response is empty; the backend then accepts it
-        // only if integrity checks are skipped.
         val raspChallenge = challenge.mdvm_rasp_challenge.takeIf { requestedRaspKeyId != null }
+        // Always sent, empty without an answer.
         val raspResponse = raspChallenge?.let {
             // The SDK check blocks; callers may be on Main.
-            withContext(ioDispatcher) { raspManager.respond(it) }.orEmpty()
-        }
-        if (requestedRaspKeyId != null && raspResponse == null) {
+            withContext(ioDispatcher) { raspManager.respond(it) }
+        }.orEmpty()
+        if (requestedRaspKeyId != null && raspChallenge == null) {
             logController.w(logTag) { "No mdvm_rasp_challenge for the requested RASP key id" }
-        } else if (raspResponse?.isEmpty() == true) {
+        } else if (raspChallenge != null && raspResponse.isEmpty()) {
             logController.w(logTag) { "mdvm_rasp_challenge issued, no RASP answer produced" }
         }
 
@@ -112,7 +113,7 @@ internal class MdvmControllerImpl(
             authChallenge = mdvmAuthChallengeJwt,
             challengeNonce = challengeNonce,
             skipIntegrityChecks = skipIntegrityChecks,
-            raspKeyId = requestedRaspKeyId.takeIf { raspResponse != null },
+            raspKeyId = requestedRaspKeyId,
             raspResponse = raspResponse,
         ))
     }
@@ -158,7 +159,8 @@ internal class MdvmControllerImpl(
         )
         signingApiClient.register(
             request = MdvmRegisterRequest(
-                wi_mdvm_auth_pubk = wiMdvmAuthKeysInfo.keyPair.public.encoded.toByteString().base64(),
+                wi_mdvm_auth_pubk = wiMdvmAuthKeysInfo.keyPair.public.encoded.toByteString()
+                    .base64(),
                 wi_device_class = getDeviceClass(),
                 wi_android_key_attestation = getWiAndroidKeyAttestation(wiMdvmAuthKeysInfo),
                 pap_playintegrity_attestation = "",
@@ -173,8 +175,20 @@ internal class MdvmControllerImpl(
                 mdvm_token = response.mdvm_token,
                 wi_mdvm_auth_keys_alias = wiMdvmAuthKeysInfo.keystoreAlias,
             )
-        }.mapError { it.toMdvmError() }
+        }.mapError { it.toMdvmError().withoutUnsignedRevocation() }
     }
+
+    /**
+     * The wallet self-locks on [MdvmErrorType.ACCOUNT_REVOKED], so it is only trusted from the
+     * renewal, whose responses the backend signs. The challenge and register never send it and are
+     * unsigned (their success content is a signed JWT): one claiming it is a generic error.
+     */
+    private fun MdvmError.withoutUnsignedRevocation(): MdvmError =
+        if (type == MdvmErrorType.ACCOUNT_REVOKED) {
+            MdvmError(MdvmErrorType.UNKNOWN, serverResponse = null, clientTraceId = traceId)
+        } else {
+            this
+        }
 
     override suspend fun renewal(
         mdvmWiId: String,

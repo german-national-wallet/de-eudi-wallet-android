@@ -28,18 +28,15 @@ import eu.europa.ec.commonfeature.config.IssuanceFlowUiConfig
 import eu.europa.ec.commonfeature.interactor.AddDocumentInteractor
 import eu.europa.ec.commonfeature.interactor.IssuanceEvent
 import eu.europa.ec.commonfeature.model.DocumentType
-import eu.europa.ec.commonfeature.ui.document_details.transformer.DocumentDetailsTransformer
 import eu.europa.ec.commonfeature.ui.issuer_details.model.IssuerInfo
 import eu.europa.ec.corelogic.controller.AttestationState
 import eu.europa.ec.corelogic.controller.IssuanceMethod
 import eu.europa.ec.corelogic.controller.WalletCoreDocumentsController
 import eu.europa.ec.corelogic.interactor.walletattestation.WalletAttestationInteractor
 import eu.europa.ec.corelogic.interactor.walletattestation.WalletAttestationResult
-import eu.europa.ec.corelogic.model.toDocumentIdentifier
 import eu.europa.ec.eudi.openid4vci.CredentialConfigurationIdentifier
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
-import eu.europa.ec.uilogic.component.ListItemMainContentData
 import eu.europa.ec.uilogic.component.dialog.GenericErrorDialogConfig
 import eu.europa.ec.uilogic.mvi.MviViewModel
 import eu.europa.ec.uilogic.navigation.DashboardScreens
@@ -50,6 +47,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import org.koin.android.annotation.KoinViewModel
 import org.koin.core.annotation.InjectedParam
 import org.sprind.wallet.analyticslogic.controller.Telemetry
@@ -67,14 +65,14 @@ import org.sprind.wallet.cardreaderfeature.domain.CardReaderRoute
 import org.sprind.wallet.cardreaderfeature.domain.CardScanStatus
 import org.sprind.wallet.cardreaderfeature.domain.EidFailureRecovery
 import org.sprind.wallet.cardreaderfeature.domain.NfcAntennaPosition
-import org.sprind.wallet.cardreaderfeature.domain.PIN_BLOCKED
 import org.sprind.wallet.cardreaderfeature.domain.isNfcPrompt
 import org.sprind.wallet.cardreaderfeature.ui.document.consent.toConsent
 import org.sprind.wallet.cardreaderfeature.ui.document.read.Effect.Navigation.NavigateToIssuerDetails
 import org.sprind.wallet.cardreaderfeature.ui.document.read.Effect.Navigation.OpenLink
 import org.sprind.wallet.cardreaderfeature.ui.document.read.Effect.Navigation.Pop
+import org.sprind.wallet.commonfeature.navigation.CredentialTypesArg
 import org.sprind.wallet.commonfeature.ui.error.toPidIssuanceErrorDialogConfig
-import org.sprind.wallet.commonfeature.ui.transformer.toListItemData
+import org.sprind.wallet.commonfeature.ui.error.transientMdvmErrorDialogConfig
 import org.sprind.wallet.corelogic.eid.AuthOutcome
 import org.sprind.wallet.corelogic.eid.EidEngine
 import org.sprind.wallet.corelogic.eid.EidRequest
@@ -87,7 +85,8 @@ import org.sprind.wallet.corelogic.eid.discard
 import org.sprind.wallet.corelogic.eid.eidCardSource
 import org.sprind.wallet.uilogic.component.CodeEntryBuffer
 import org.sprind.wallet.uilogic.component.CodeLength
-import org.sprind.wallet.uilogic.component.CredentialAttribute
+import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorCategory
+import org.sprind.wallet.networklogic.mdvm.model.error.category
 import org.sprind.wallet.networklogic.utils.HSM_UNAVAILABLE_ERROR_CODE
 import org.sprind.wallet.uilogic.component.cleared
 import org.sprind.wallet.commonfeature.ui.issuerdetails.withProvider
@@ -115,6 +114,7 @@ class ReadCardViewModel(
     private val logTag = "ReadCardViewModel"
 
     private val citizenOfficeUrl = "https://servicesuche.bund.de".toUri()
+    private val ausweisAppUrl = "https://play.google.com/store/apps/details?id=com.governikus.ausweisapp2".toUri()
 
     private val privacyPolicyUrl =
         configLogic.settingsLinks.pidPrivacyPolicy.forLocale(resourceProvider.getLocale())
@@ -246,8 +246,6 @@ class ReadCardViewModel(
 
             Event.DismissCancelFlowDialog -> setState { copy(isCancelFlowDialogVisible = false) }
 
-            Event.OnCredentialDetailsClick -> setState { copy(isBottomSheetOpen = true) }
-
             Event.OnRejectIssuanceClick -> setState { copy(isRejectIssuanceDialogVisible = true) }
 
             Event.DismissRejectIssuanceDialog -> setState {
@@ -307,6 +305,25 @@ class ReadCardViewModel(
                 }
             }
 
+            Event.OnContinueToLastTryClick -> transitionTo(ReadCardScreenStep.LastTryPin) {
+                copy(isBottomSheetOpen = false, bottomSheetTitle = null)
+            }
+
+            Event.OnEnterLastTryPinClick -> when (viewState.value.activeFlowType) {
+                CardReaderFlowType.ISSUANCE -> acceptRightsAndEnterPin()
+                CardReaderFlowType.CHANGE_PIN -> transitionTo(ReadCardScreenStep.EnterTransportPin) {
+                    copy(
+                        isBottomSheetOpen = false,
+                        bottomSheetTitle = codeEntryTitle(ReadCardScreenStep.EnterTransportPin),
+                        pinState = pinState.cleared(CodeLength.TRANSPORT_PIN),
+                    )
+                }
+            }
+
+            Event.OnOpenAusweisAppClick -> setState { copy(pendingRedirect = ausweisAppUrl) }
+
+            Event.OnRestartAfterPinBlockedClick -> restartFromBeginning()
+
             is Event.OnPinUpdate -> {
                 // The field reports its contents once as it is created, before the user has
                 // touched it, so an empty entry is not the warning being answered — taking it for
@@ -356,12 +373,12 @@ class ReadCardViewModel(
                 copy(pendingRedirect = citizenOfficeUrl(event.locale))
             }
 
-            Event.CitizenOfficeRedirectConfirmed -> viewState.value.pendingRedirect?.let { url ->
+            Event.RedirectConfirmed -> viewState.value.pendingRedirect?.let { url ->
                 setState { copy(pendingRedirect = null) }
                 setEffect { OpenLink(url) }
             }
 
-            Event.CitizenOfficeRedirectDismissed -> setState { copy(pendingRedirect = null) }
+            Event.RedirectDismissed -> setState { copy(pendingRedirect = null) }
 
             Event.OnFirstStepsClick -> openHelp(configLogic.helpLinks.firstSteps)
 
@@ -548,12 +565,10 @@ class ReadCardViewModel(
     private fun continueAfterScan() {
         when (scanCompletion) {
              is ScanCompletion.Issuance -> {
-                val attributes = readCredentialAttributes()
                 transitionTo(ReadCardScreenStep.IssuanceConsent) {
                     copy(
                         isBottomSheetOpen = false,
                         bottomSheetTitle = null,
-                        issuedCredentialAttributes = attributes,
                     )
                 }
             }
@@ -653,8 +668,11 @@ class ReadCardViewModel(
                     slowAttestation.cancel()
                     when (response) {
                         is WalletAttestationResult.Failure -> {
-                            // Nor is an overloaded one an error.
-                            if (response.errorCode == HSM_UNAVAILABLE_ERROR_CODE) {
+                            // Nor is an overloaded one an error. Only the wallet backend's HSM:
+                            // the MDVM's HSM_UNAVAILABLE gets its error sheet (WD-5499).
+                            if (response.mdvmErrorType?.category != MdvmErrorCategory.TRANSIENT &&
+                                response.errorCode == HSM_UNAVAILABLE_ERROR_CODE
+                            ) {
                                 logController.d(logTag) {
                                     "Attestation deferred, HSM unavailable (trace ${response.traceId})"
                                 }
@@ -693,6 +711,16 @@ class ReadCardViewModel(
     private fun attestationFailedDialog(
         response: WalletAttestationResult.Failure,
     ): GenericErrorDialogConfig {
+        // The issuance is already cancelled, so the way out is back to the dashboard.
+        transientMdvmErrorDialogConfig(
+            type = response.mdvmErrorType,
+            traceId = response.traceId,
+            onPrimaryButtonClick = {
+                setEvent(Event.DismissError)
+                exitToDashboard()
+            },
+        )?.let { return it }
+
         val errorCode = runCatching {
             AttestationState.ErrorCode.valueOf(response.errorCode)
         }.getOrDefault(AttestationState.ErrorCode.UNKNOWN)
@@ -918,11 +946,9 @@ class ReadCardViewModel(
                 handleNewPinRequested(request)
             }
 
-            // TODO WD-4778 a blocked PIN is not unblocked in this app. Until the flow for it is
-            // in, it ends the flow rather than leaving it waiting on a code nobody can enter.
             is EidRequest.Puk -> {
                 isCardPresent = true
-                handleWorkflowFailure(PIN_BLOCKED)
+                handlePukRequested()
             }
         }
     }
@@ -1402,7 +1428,8 @@ class ReadCardViewModel(
         // Not a code entry, so no code-entry sheet.
         ReadCardScreenStep.Consent,
         ReadCardScreenStep.NfcActivation,
-        ReadCardScreenStep.EnterPuk,
+        ReadCardScreenStep.LastTryPin,
+        ReadCardScreenStep.EidBlocked,
         ReadCardScreenStep.IssuanceConsent,
         ReadCardScreenStep.Completed,
         ReadCardScreenStep.OnboardingCard,
@@ -1479,6 +1506,50 @@ class ReadCardViewModel(
                 ),
             )
         }
+    }
+
+    /**
+     * The PIN is blocked, and the PUK that unblocks it is entered in the AusweisApp rather than here
+     * (WD-4778), so the workflow waiting on it ends and the user is pointed there.
+     */
+    private fun handlePukRequested() {
+        wipeEnteredCodes()
+        leaveWorkflow()
+        // The blocked PIN ends this issuance: nothing here or later resumes it.
+        addDocumentsInteractor.cancelIssuance()
+        telemetry.endSpan(TelemetryConstants.ISSUANCE)
+        transitionTo(ReadCardScreenStep.EidBlocked) {
+            copy(
+                isLoading = false,
+                isBottomSheetOpen = false,
+                readingProgress = null,
+                bottomSheetTitle = null,
+                pinState = pinState.cleared(),
+            )
+        }
+    }
+
+    /**
+     * Back from the AusweisApp with the PIN unblocked, the eID flow starts over from its first
+     * question, as it does when a credential is added from the dashboard: nothing of the blocked
+     * attempt, its consent included, carries over. The blocked attempt's issuance already ended
+     * when the PIN blocked, see [handlePukRequested].
+     */
+    private fun restartFromBeginning() {
+        // A second tap queued before Init runs must not start the flow over again.
+        val state = viewState.value
+        if (state.currentRoute != CardReaderRoute.EID_BLOCKED || state.isLoading) return
+        scanCompletion = null
+        setState {
+            copy(
+                isLoading = true,
+                returnTarget = null,
+                isBottomSheetOpen = false,
+                bottomSheetTitle = null,
+                pinState = pinState.cleared(),
+            )
+        }
+        setEvent(Event.Init)
     }
 
     /** Nothing in the app can switch the card's online function on or replace a used-up PUK. */
@@ -1588,12 +1659,19 @@ class ReadCardViewModel(
         replayCode.wipe()
 
         when (currentState.currentRoute) {
-            // A PIN change goes straight back to the transport PIN, below.
-            CardReaderRoute.NFC_SCAN_CAN -> if (currentState.activeFlowType == CardReaderFlowType.ISSUANCE) {
-                transitionTo(ReadCardScreenStep.EnterCanSuccess) {
+            // The CAN was taken: the issuance says so first, a PIN change warns of the last try
+            // straight away.
+            CardReaderRoute.NFC_SCAN_CAN -> {
+                val nextStep = when (currentState.activeFlowType) {
+                    CardReaderFlowType.ISSUANCE -> ReadCardScreenStep.EnterCanSuccess
+                    CardReaderFlowType.CHANGE_PIN -> ReadCardScreenStep.LastTryPin
+                }
+                // Neither screen has a code field: the PIN entry each leads to sets its own up.
+                transitionTo(nextStep) {
                     copy(
-                        bottomSheetTitle = codeEntryTitle(ReadCardScreenStep.EnterCanSuccess),
-                        pinState = pinState.cleared(CodeLength.EID_PIN),
+                        isBottomSheetOpen = false,
+                        bottomSheetTitle = codeEntryTitle(nextStep),
+                        pinState = pinState.cleared(),
                         isLoading = false,
                         readingProgress = null,
                     )
@@ -1601,9 +1679,11 @@ class ReadCardViewModel(
                 return
             }
 
-            // The same request, already acted on: the CAN success screen is waiting for the user to
-            // move on to the PIN by hand, and a repeat must not move it or blame a code for it.
-            CardReaderRoute.ENTER_CAN_SUCCESS -> return
+            // The same request, already acted on: the CAN success and last try screens wait for the
+            // user to move on to the PIN by hand, and a repeat must not move them or blame a code.
+            CardReaderRoute.ENTER_CAN_SUCCESS,
+            CardReaderRoute.LAST_TRY_PIN,
+            -> return
 
             else -> Unit
         }
@@ -1673,7 +1753,8 @@ class ReadCardViewModel(
         return this != CardReaderRoute.PIN_BLOCKED_ERROR &&
             this != CardReaderRoute.ENTER_CAN &&
             this != CardReaderRoute.NFC_SCAN_CAN &&
-            this != CardReaderRoute.ENTER_CAN_SUCCESS
+            this != CardReaderRoute.ENTER_CAN_SUCCESS &&
+            this != CardReaderRoute.LAST_TRY_PIN
     }
 
     private fun handleBackNavigation() {
@@ -1686,7 +1767,7 @@ class ReadCardViewModel(
                     .previousRoute(currentState.currentRoute)
 
                 if (previousRoute != null) {
-                    transitionTo(previousRoute.toStep())
+                    transitionTo(previousRoute.toStep()) { withCodeClearedForAutoAdvance(previousRoute) }
                 } else {
                     currentState.returnTarget?.let { target ->
                         if (isIssuanceSuspended && target.flowType == CardReaderFlowType.ISSUANCE) {
@@ -1701,7 +1782,19 @@ class ReadCardViewModel(
 
             CardReaderBackBehavior.EXIT_TO_DASHBOARD -> exitToDashboard()
             CardReaderBackBehavior.DISABLED -> Unit
+            CardReaderBackBehavior.CONFIRM_CANCEL -> setState { copy(isCancelFlowDialogVisible = true) }
         }
+    }
+
+    /**
+     * The CAN and transport PIN entries move on as soon as their code is complete, and the field
+     * reports its contents once as it is created, so going back to one with the code still in it
+     * would bounce straight forward to the scan again (WD-5554).
+     */
+    private fun State.withCodeClearedForAutoAdvance(route: CardReaderRoute): State = when (route) {
+        CardReaderRoute.ENTER_CAN -> copy(pinState = pinState.cleared(CodeLength.CAN))
+        CardReaderRoute.ENTER_TRANSPORT_PIN -> copy(pinState = pinState.cleared(CodeLength.TRANSPORT_PIN))
+        else -> this
     }
 
     private fun handleCloseNavigation() {
@@ -1742,26 +1835,6 @@ class ReadCardViewModel(
             )
         }
     }
-    private fun readCredentialAttributes(): List<CredentialAttribute> {
-        val document = walletCoreDocumentsController.getMainPidDocument() ?: return emptyList()
-        val details = DocumentDetailsTransformer.transformToDocumentDetailsDomain(
-            document = document,
-            resourceProvider = resourceProvider,
-        ).getOrNull() ?: return emptyList()
-
-        return details.detailsItems
-            .toListItemData(
-                resourceProvider = resourceProvider,
-                documentFormat = document.format,
-                documentIdentifier = document.toDocumentIdentifier(),
-            )
-            .mapNotNull { item ->
-                val label = item.overlineText ?: return@mapNotNull null
-                val value = (item.mainContentData as? ListItemMainContentData.Text)?.text
-                    ?: return@mapNotNull null
-                CredentialAttribute(label = label, value = value)
-            }
-    }
 
     private fun navigateToWalletPinSet(redirectUrl: String) {
         val encodedRedirectUrl = URLEncoder.encode(redirectUrl, StandardCharsets.UTF_8.toString())
@@ -1772,8 +1845,9 @@ class ReadCardViewModel(
                     screen = IssuanceScreens.WalletPinSet,
                     arguments = generateComposableArguments(
                         mapOf(
-                            "flowType" to IssuanceFlowUiConfig.fromIssuanceFlowUiConfig(flowType),
                             "redirectUrl" to encodedRedirectUrl,
+                            // so a failed issuance can read the card again for the same credentials
+                            CredentialTypesArg to Json.encodeToString(credentialTypes),
                         )
                     )
                 ),

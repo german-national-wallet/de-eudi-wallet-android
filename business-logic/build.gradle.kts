@@ -53,3 +53,13 @@ excludeFromKoverReport(
     excludedClasses = KoverExclusionRules.BusinessLogic.classes,
     excludedPackages = KoverExclusionRules.BusinessLogic.packages,
 )
+
+// The *TrustAnchorsTest pinning tests read the anchor lists and their PEMs from disk, outside what
+// Gradle tracks: declare them, so changing a certificate reruns the tests instead of reusing a
+// cached result.
+tasks.withType<Test>().configureEach {
+    inputs.files(fileTree("src") { include("*/java/**/*TrustAnchors.kt") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(fileTree("../resources-logic/src") { include("*/res/raw/*.pem") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}

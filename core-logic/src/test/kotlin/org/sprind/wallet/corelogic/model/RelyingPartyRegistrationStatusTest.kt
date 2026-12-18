@@ -56,7 +56,7 @@ class RelyingPartyRegistrationStatusTest {
             overAskedClaims = emptyList(),
         ).toRelyingPartyRegistrationStatus()
 
-        assertEquals(RelyingPartyRegistrationStatus.WithinRegisteredScope(), status)
+        assertEquals(RelyingPartyRegistrationStatus.WithinRegisteredScope(provider = provider()), status)
         assertFalse(status.rejectsRequest)
     }
 
@@ -74,10 +74,21 @@ class RelyingPartyRegistrationStatusTest {
             RelyingPartyRegistrationStatus.WithinRegisteredScope(
                 purpose = listOf(LocalizedTextDomain(language = "de", value = "Altersprüfung")),
                 supervisoryAuthorityUri = AUTHORITY_URI,
+                provider = provider(supervisoryAuthorityUri = AUTHORITY_URI),
             ),
             status,
         )
         assertEquals(AUTHORITY_URI, status.reportUri)
+    }
+
+    @Test
+    fun `Given a verified in-scope certificate, When mapped, Then it describes the relying party for its details`() {
+        val status = verified(registration(supportUri = SUPPORT_URI))
+
+        val provider = (status as RelyingPartyRegistrationStatus.WithinRegisteredScope).provider
+        assertEquals("Example Relying Party", provider?.name)
+        assertEquals(RELYING_PARTY_ID, provider?.identifier)
+        assertEquals(SUPPORT_URI, provider?.supportUri)
     }
 
     @Test
@@ -312,6 +323,16 @@ class RelyingPartyRegistrationStatusTest {
         purpose = purpose,
         supportUri = supportUri,
         infoUri = infoUri,
+    )
+
+    private fun provider(supervisoryAuthorityUri: String? = null) = ProviderInfo(
+        name = "Example Relying Party",
+        legalName = null,
+        identifier = RELYING_PARTY_ID,
+        country = null,
+        privacyPolicyUri = null,
+        supportUri = null,
+        supervisoryAuthorityUri = supervisoryAuthorityUri,
     )
 
     private fun verified(registration: RegistrationCertificate) = RegistrationCertificateResult.Verified(

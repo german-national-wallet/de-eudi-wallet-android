@@ -31,6 +31,15 @@ fun String.toOpenableLink(): String? {
     }
 }
 
+/**
+ * [toOpenableLink], narrowed to http and https: the links the system browser opens. A report target
+ * must be one, since `openUrl` drops `mailto:` and a report button that leads nowhere is worse than
+ * none.
+ */
+fun String.toOpenableWebLink(): String? =
+    toOpenableLink()?.takeIf { it.substringBefore(':').lowercase() in WEB_SCHEMES }
+
 // A port ("host:8080") is not a scheme.
 private val URI_SCHEME = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*):(?!\\d)")
 private val OPENABLE_SCHEMES = setOf("https", "http", "mailto")
+private val WEB_SCHEMES = setOf("https", "http")

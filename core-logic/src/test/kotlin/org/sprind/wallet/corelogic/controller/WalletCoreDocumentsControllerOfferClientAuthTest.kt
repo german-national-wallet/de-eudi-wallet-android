@@ -16,6 +16,7 @@
 
 package org.sprind.wallet.corelogic.controller
 
+import androidx.core.net.toUri
 import com.nimbusds.oauth2.sdk.auth.ClientAuthenticationMethod
 import eu.europa.ec.authenticationlogic.controller.appattestation.AppAttestationController
 import eu.europa.ec.authenticationlogic.controller.storage.HardwareKeyStorageController
@@ -60,6 +61,7 @@ import org.robolectric.RobolectricTestRunner
 import org.sprind.wallet.analyticslogic.controller.Telemetry
 import org.sprind.wallet.corelogic.activity.ActivityLogRepository
 import org.sprind.wallet.corelogic.config.PidConfigurationOverrides
+import org.sprind.wallet.corelogic.issuance.CustomTabAuthorizationHandler
 import java.net.URLEncoder
 import kotlin.time.Duration.Companion.seconds
 
@@ -127,6 +129,9 @@ class WalletCoreDocumentsControllerOfferClientAuthTest {
     private val authorizationHandler: AusweisSdkAuthorizationHandler =
         mock(AusweisSdkAuthorizationHandler::class.java)
 
+    private val customTabAuthorizationHandler: CustomTabAuthorizationHandler =
+        mock(CustomTabAuthorizationHandler::class.java)
+
     /** The PID issuer the controller sees; a test may switch it, as the debug config does at runtime. */
     private var pidIssuerUrl = PID_ISSUER_URL
 
@@ -137,6 +142,7 @@ class WalletCoreDocumentsControllerOfferClientAuthTest {
             walletCoreConfig = walletCoreConfig,
             pidIssuerUrlProvider = { pidIssuerUrl },
             authorizationHandler = authorizationHandler,
+            customTabAuthorizationHandler = customTabAuthorizationHandler,
             hardwareKeyStorageController = mock(HardwareKeyStorageController::class.java),
             appAttestationController = mock(AppAttestationController::class.java),
             logController = mock(LogController::class.java),
@@ -145,6 +151,7 @@ class WalletCoreDocumentsControllerOfferClientAuthTest {
             pidConfigurationOverridesProvider = { PidConfigurationOverrides() },
             dispatcher = coroutineRule.testDispatcher,
             activityLog = mock(ActivityLogRepository::class.java),
+            reissuanceTracker = ReissuanceTracker(),
         )
     }
 
@@ -198,34 +205,57 @@ class WalletCoreDocumentsControllerOfferClientAuthTest {
         }
 
     @Test
-    fun `Given offer issuance waiting for browser authorization, resumeOpenId4VciWithAuthorization reaches the issuing manager`() =
+    fun `Given offer issuance waiting for Custom Tab authorization, resumeOpenId4VciWithAuthorization reaches the Custom Tab handler`() =
         coroutineRule.runTest {
-            failIssuanceImmediately = false
-            resolveAndCacheOffer()
+            whenever(customTabAuthorizationHandler.isAwaitingRedirect).thenReturn(true)
 
-            subject.issueDocumentsByOfferUri(offerUri = offerUri, txCode = null).runFlowTest {
-                // Wait until the producer has started issuance and is waiting for authorization.
-                // Real time: runTest's virtual clock would expire the timeout as soon as the
-                // test scheduler is idle, before issuance has had a chance to start.
-                withContext(Dispatchers.Default.limitedParallelism(1)) {
-                    withTimeout(5.seconds) { issuanceStarted.await() }
-                }
-                subject.resumeOpenId4VciWithAuthorization(REDIRECT_URI)
-                cancelAndIgnoreRemainingEvents()
-            }
+            val issuingManager = resumeWhileIssuing()
 
-            val issuingManager = issuingManagers.single()
-            assertTrue(
-                "Expected the issuing manager to be AttestationBased",
-                configOf(issuingManager).clientAuthenticationType is
-                    OpenId4VciManager.ClientAuthenticationType.AttestationBased
-            )
+            assertSame(customTabAuthorizationHandler, configOf(issuingManager).authorizationHandler)
+            verify(customTabAuthorizationHandler).resumeWithUri(REDIRECT_URI.toUri())
+            // wallet-core resumes only its own browser handler, so no manager is asked to.
+            createdManagers
+                .map { it.second }
+                .forEach { verify(it, never()).resumeWithAuthorization(any<String>()) }
+        }
+
+    @Test
+    fun `Given no Custom Tab authorization waiting, resumeOpenId4VciWithAuthorization reaches the issuing manager`() =
+        coroutineRule.runTest {
+            val issuingManager = resumeWhileIssuing()
+
             verify(issuingManager).resumeWithAuthorization(REDIRECT_URI)
+            verify(customTabAuthorizationHandler, never()).resumeWithUri(any())
             createdManagers
                 .map { it.second }
                 .filter { it !== issuingManager }
                 .forEach { verify(it, never()).resumeWithAuthorization(any<String>()) }
         }
+
+    /** Resumes with [REDIRECT_URI] while the offer's issuance waits for authorization; returns its manager. */
+    private suspend fun resumeWhileIssuing(): OpenId4VciManager {
+        failIssuanceImmediately = false
+        resolveAndCacheOffer()
+
+        subject.issueDocumentsByOfferUri(offerUri = offerUri, txCode = null).runFlowTest {
+            // Wait until the producer has started issuance and is waiting for authorization.
+            // Real time: runTest's virtual clock would expire the timeout as soon as the
+            // test scheduler is idle, before issuance has had a chance to start.
+            withContext(Dispatchers.Default.limitedParallelism(1)) {
+                withTimeout(5.seconds) { issuanceStarted.await() }
+            }
+            subject.resumeOpenId4VciWithAuthorization(REDIRECT_URI)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        val issuingManager = issuingManagers.single()
+        assertTrue(
+            "Expected the issuing manager to be AttestationBased",
+            configOf(issuingManager).clientAuthenticationType is
+                OpenId4VciManager.ClientAuthenticationType.AttestationBased
+        )
+        return issuingManager
+    }
 
     @Test
     fun `Given configured issuer, resolving then issuing the offer with metadata reuses the cached manager`() =

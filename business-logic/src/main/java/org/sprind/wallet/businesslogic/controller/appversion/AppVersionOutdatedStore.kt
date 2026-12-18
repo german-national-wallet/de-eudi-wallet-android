@@ -22,24 +22,36 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.koin.core.annotation.Single
 
 /**
+ * The MDVM error that rejected the app version: the screen shows [errorCode] and [traceId] so the
+ * user can quote them to support.
+ *
+ * @property traceId null when the MDVM answer carried none.
+ */
+data class AppVersionOutdatedBlock(
+    val errorCode: String,
+    val traceId: String?,
+)
+
+/**
  * Set when the MDVM rejects the app version with `OUTDATED_APP_VERSION`. In memory and one-way on
  * purpose: a blocked app makes no more MDVM calls, and an app update or restart clears it.
  */
 interface AppVersionOutdatedStore {
 
-    val outdatedFlow: StateFlow<Boolean>
+    /** The current block, or null when the MDVM has not rejected the app version. */
+    val blockFlow: StateFlow<AppVersionOutdatedBlock?>
 
-    fun markOutdated()
+    fun markOutdated(block: AppVersionOutdatedBlock)
 }
 
 @Single(binds = [AppVersionOutdatedStore::class])
 class AppVersionOutdatedStoreImpl : AppVersionOutdatedStore {
 
-    private val outdated = MutableStateFlow(false)
+    private val block = MutableStateFlow<AppVersionOutdatedBlock?>(null)
 
-    override val outdatedFlow: StateFlow<Boolean> = outdated.asStateFlow()
+    override val blockFlow: StateFlow<AppVersionOutdatedBlock?> = block.asStateFlow()
 
-    override fun markOutdated() {
-        outdated.value = true
+    override fun markOutdated(block: AppVersionOutdatedBlock) {
+        this.block.value = block
     }
 }

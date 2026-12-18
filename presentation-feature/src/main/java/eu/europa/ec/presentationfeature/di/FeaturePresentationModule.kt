@@ -31,6 +31,7 @@ import org.koin.core.annotation.ComponentScan
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Module
 import org.koin.core.annotation.ScopeId
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 
 @Module
 @ComponentScan("eu.europa.ec.presentationfeature", "org.sprind.wallet.presentationfeature")
@@ -43,13 +44,15 @@ fun providePresentationLoadingInteractor(
     deviceAuthenticationInteractor: DeviceAuthenticationInteractor,
     resourceProvider: ResourceProvider,
     logController: LogController,
+    reissuanceTracker: ReissuanceTracker,
 ): PresentationLoadingInteractor {
     return PresentationLoadingInteractorImpl(
         walletCorePresentationController,
         walletCoreDocumentsController,
         deviceAuthenticationInteractor,
         resourceProvider,
-        logController = logController
+        logController = logController,
+        reissuanceTracker = reissuanceTracker,
     )
 }
 @Factory
@@ -59,6 +62,7 @@ fun providePresentationRequestInteractor(
     walletPinUnBlockTimeStorageController: WalletPinUnBlockTimeStorageController,
     @ScopeId(name = PRESENTATION_SCOPE_ID) walletCorePresentationController: WalletCorePresentationController,
     logController: LogController,
+    reissuanceTracker: ReissuanceTracker,
 ): PresentationRequestInteractor {
     return PresentationRequestInteractorImpl(
         resourceProvider,
@@ -66,5 +70,6 @@ fun providePresentationRequestInteractor(
         walletCoreDocumentsController,
         walletPinUnBlockTimeStorageController,
         logController,
+        reissuanceTracker,
     )
 }

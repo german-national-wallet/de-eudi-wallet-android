@@ -21,6 +21,7 @@ import org.junit.Test
 import org.sprind.wallet.networklogic.common.HttpRateLimitedException
 import org.sprind.wallet.networklogic.common.HttpRequestTimeoutException
 import org.sprind.wallet.networklogic.common.RequestSigningException
+import org.sprind.wallet.networklogic.common.ResponseSignatureException
 import org.sprind.wallet.networklogic.trace.TracedIOException
 import java.net.UnknownHostException
 import java.security.InvalidKeyException
@@ -39,6 +40,16 @@ class ErrorCodeTest {
         val traced = TracedIOException(
             traceId = "trace",
             cause = RequestSigningException(InvalidKeyException("key invalidated")),
+        )
+
+        assertEquals(UNKNOWN_ERROR_CODE, traced.getErrorCode())
+    }
+
+    @Test
+    fun `an invalid response signature is not reported as NO_INTERNET even when wrapped`() {
+        val traced = TracedIOException(
+            traceId = "trace",
+            cause = ResponseSignatureException("Missing Signature header"),
         )
 
         assertEquals(UNKNOWN_ERROR_CODE, traced.getErrorCode())

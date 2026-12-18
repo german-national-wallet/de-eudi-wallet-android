@@ -36,6 +36,7 @@ import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import eu.europa.ec.uilogic.component.content.ContentErrorConfig
 import eu.europa.ec.uilogic.component.content.ContentHeaderConfig
 import org.sprind.wallet.analyticslogic.controller.Telemetry
+import org.sprind.wallet.analyticslogic.controller.TelemetryConstants
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
 import org.sprind.wallet.presentationfeature.error.PresentationErrorUiConfig
 import org.sprind.wallet.presentationfeature.error.presentationErrorRoute
@@ -345,6 +346,18 @@ class PresentationLoadingViewModel(
         }
     }
 
+    /**
+     * Like [onRedirect], but always ends on the Dashboard: the verifier rejected the presentation,
+     * so a dynamic issuance waiting for it has nothing to resume with. The request screen leaves
+     * this exit to the loading screen, so the presentation's span ends here.
+     */
+    private fun onRejectionRedirect(uri: URI) {
+        telemetry.endSpan(TelemetryConstants.PRESENTATION)
+        cleanUpPresentation()
+        doNavigation(NavigationType.Deeplink(link = uri.toString(), routeToPop = null))
+        navigateToDashboard()
+    }
+
     private suspend fun reissueIfNeeded(
         context: Context,
         notifyOnAuthenticationFailure: Boolean,
@@ -384,9 +397,13 @@ class PresentationLoadingViewModel(
         if (handledTerminalState) return
         handledTerminalState = true
 
-        // A failed presentation presented nothing, so there is no batch to refresh: just tear the
-        // presentation down and go back.
-        if (failure != null) {
+        // A verifier that rejects the response can still ask to send the user back to it (WD-5480).
+        // The credentials were sent, so this leaves like a redirect, batch refresh included.
+        val rejectionRedirect = (failure as? PresentationError.RelyingPartySide)?.redirectUri
+
+        // Any other failed presentation presented nothing, so there is no batch to refresh: just
+        // tear the presentation down and go back.
+        if (failure != null && rejectionRedirect == null) {
             logController.d(logTag) { failure.displayMessage }
             cleanUpPresentation()
             doNavigation(NavigationType.PopTo(getPreviousScreen()))
@@ -424,10 +441,10 @@ class PresentationLoadingViewModel(
                 logController.d(logTag) { "Batch refresh threw: ${e.localizedMessage}" }
             }
 
-            if (redirectUri != null) {
-                onRedirect(redirectUri)
-            } else {
-                onSuccess()
+            when {
+                rejectionRedirect != null -> onRejectionRedirect(rejectionRedirect)
+                redirectUri != null -> onRedirect(redirectUri)
+                else -> onSuccess()
             }
         }
     }

@@ -19,6 +19,11 @@ data class IssuerInfo(
     val identifier: String = "",
     val country: String = "",
     val supportUri: String = "",
+    /**
+     * Where "Report" sends the user: the supervisory authority named by the issuer's registration
+     * certificate. Without one the report button is not shown (WD-5516); there is no default authority.
+     */
+    val supervisoryAuthorityUri: String? = null,
     /** Set, along with the other `eid*` fields, for the eID service provider; see [eidCertificate]. */
     val eidCertificateIssuerName: String? = null,
     val eidSubjectUrl: String? = null,

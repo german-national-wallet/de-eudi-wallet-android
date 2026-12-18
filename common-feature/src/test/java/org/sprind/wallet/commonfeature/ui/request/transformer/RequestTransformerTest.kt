@@ -35,6 +35,7 @@ import eu.europa.ec.eudi.wallet.document.format.MsoMdocFormat
 import eu.europa.ec.eudi.wallet.document.format.SdJwtVcClaim
 import eu.europa.ec.eudi.wallet.document.format.SdJwtVcData
 import eu.europa.ec.eudi.wallet.document.format.SdJwtVcFormat
+import eu.europa.ec.eudi.wallet.document.metadata.IssuerMetadata
 import eu.europa.ec.resourceslogic.R
 import eu.europa.ec.resourceslogic.provider.ResourceProvider
 import eu.europa.ec.uilogic.component.ListItemTrailingContentData
@@ -63,6 +64,7 @@ import org.multipaz.request.RequestedClaim
 import java.util.Locale
 
 private const val PID_DOCTYPE = "eu.europa.ec.eudi.pid.1"
+private const val PID_DE_NAMESPACE = "eu.europa.ec.eudi.pid.de.1"
 private const val PID_VCT = "urn:eudi:pid:de:1"
 private const val DOCUMENT_ID = "document-id"
 
@@ -172,6 +174,100 @@ class RequestTransformerTest {
 
         assertEquals(1, payload.requestedClaimsCount)
         assertEquals(2, payload.totalClaimsCount)
+    }
+
+    @Test
+    fun `transformToDomainItems labels mdoc PID claims from the issuer metadata by namespace and element`() {
+        val metadata = pidMetadata(
+            metadataClaim(listOf(PID_DOCTYPE, "family_name"), "Family name"),
+            metadataClaim(listOf(PID_DE_NAMESPACE, "birth_name"), "Birth name"),
+            metadataClaim(listOf(PID_DE_NAMESPACE, "academic_title"), "Doctoral degree"),
+        )
+
+        val payload = transformToDomainItems(
+            germanPidMdoc(issuerMetadata = metadata),
+            germanPidRequest(),
+        ).single()
+
+        assertEquals(
+            mapOf(
+                "academic_title" to "Doctoral degree",
+                "birth_name" to "Birth name",
+                "family_name" to "Family name",
+            ),
+            payload.docClaimsDomain.associate { it.elementIdentifier to it.readableName },
+        )
+    }
+
+    @Test
+    fun `transformToDomainItems labels mdoc PID claims from issuer metadata with bare element paths`() {
+        val metadata = pidMetadata(
+            metadataClaim(listOf("family_name"), "Family name"),
+            metadataClaim(listOf("birth_name"), "Birth name"),
+            metadataClaim(listOf("academic_title"), "Doctoral degree"),
+        )
+
+        val payload = transformToDomainItems(
+            germanPidMdoc(issuerMetadata = metadata),
+            germanPidRequest(),
+        ).single()
+
+        assertEquals(
+            mapOf(
+                "academic_title" to "Doctoral degree",
+                "birth_name" to "Birth name",
+                "family_name" to "Family name",
+            ),
+            payload.docClaimsDomain.associate { it.elementIdentifier to it.readableName },
+        )
+    }
+
+    @Test
+    fun `transformToDomainItems prefers the namespaced metadata path and skips blank labels`() {
+        whenever(resourceProvider.getString(R.string.pid_issuance_data_consent_label_title))
+            .thenReturn("Doktorgrad")
+        val metadata = pidMetadata(
+            metadataClaim(listOf("family_name"), "Bare family name"),
+            metadataClaim(listOf("birth_name"), "Bare birth name"),
+            metadataClaim(listOf(PID_DOCTYPE, "family_name"), "Family name"),
+            metadataClaim(listOf(PID_DE_NAMESPACE, "birth_name"), "Birth name"),
+            metadataClaim(listOf(PID_DE_NAMESPACE, "academic_title"), " "),
+        )
+
+        val payload = transformToDomainItems(
+            germanPidMdoc(issuerMetadata = metadata),
+            germanPidRequest(),
+        ).single()
+
+        assertEquals(
+            mapOf(
+                "academic_title" to "Doktorgrad",
+                "birth_name" to "Birth name",
+                "family_name" to "Family name",
+            ),
+            payload.docClaimsDomain.associate { it.elementIdentifier to it.readableName },
+        )
+    }
+
+    @Test
+    fun `transformToDomainItems labels German mdoc PID claims from strings without issuer metadata`() {
+        whenever(resourceProvider.getString(R.string.pid_issuance_data_consent_label_title))
+            .thenReturn("Doktorgrad")
+        whenever(resourceProvider.getString(R.string.pid_presentation_data_consent_label_birth_name))
+            .thenReturn("Geburtsname")
+        whenever(resourceProvider.getString(R.string.pid_presentation_data_consent_label_name))
+            .thenReturn("Name")
+
+        val payload = transformToDomainItems(germanPidMdoc(issuerMetadata = null), germanPidRequest()).single()
+
+        assertEquals(
+            mapOf(
+                "academic_title" to "Doktorgrad",
+                "birth_name" to "Geburtsname",
+                "family_name" to "Name",
+            ),
+            payload.docClaimsDomain.associate { it.elementIdentifier to it.readableName },
+        )
     }
 
     @Test
@@ -480,12 +576,61 @@ class RequestTransformerTest {
         ).getOrThrow()
     }
 
-    private fun issuedDocument(format: DocumentFormat, data: DocumentData) = mock<IssuedDocument> {
+    private fun germanPidMdoc(issuerMetadata: IssuerMetadata?): IssuedDocument {
+        val elements = listOf(
+            PID_DOCTYPE to "family_name",
+            PID_DE_NAMESPACE to "birth_name",
+            PID_DE_NAMESPACE to "academic_title",
+        )
+        return issuedDocument(
+            format = MsoMdocFormat(PID_DOCTYPE),
+            data = mock<MsoMdocData> {
+                on { claims } doReturn elements.map { (nameSpace, element) ->
+                    MsoMdocClaim(nameSpace, element, "value", byteArrayOf(), null)
+                }
+                on { nameSpaces } doReturn elements.groupBy({ it.first }, { it.second })
+            },
+            issuerMetadata = issuerMetadata,
+        )
+    }
+
+    private fun germanPidRequest(): List<RequestedClaim> =
+        listOf(
+            PID_DOCTYPE to "family_name",
+            PID_DE_NAMESPACE to "birth_name",
+            PID_DE_NAMESPACE to "academic_title",
+        ).map { (nameSpace, element) ->
+            MdocRequestedClaim(
+                docType = PID_DOCTYPE,
+                namespaceName = nameSpace,
+                dataElementName = element,
+                intentToRetain = false,
+            )
+        }
+
+    private fun pidMetadata(vararg claims: IssuerMetadata.Claim) = IssuerMetadata(
+        documentConfigurationIdentifier = "pid-mso-mdoc_4",
+        display = emptyList(),
+        claims = claims.toList(),
+        credentialIssuerIdentifier = "https://issuer.example",
+        issuerDisplay = null,
+    )
+
+    private fun metadataClaim(path: List<String>, name: String) = IssuerMetadata.Claim(
+        path = path,
+        display = listOf(IssuerMetadata.Claim.Display(name = name, locale = Locale.ENGLISH)),
+    )
+
+    private fun issuedDocument(
+        format: DocumentFormat,
+        data: DocumentData,
+        issuerMetadata: IssuerMetadata? = null,
+    ) = mock<IssuedDocument> {
         on { id } doReturn DOCUMENT_ID
         on { name } doReturn "PID"
         on { this.format } doReturn format
         on { this.data } doReturn data
-        on { issuerMetadata } doReturn null
+        on { this.issuerMetadata } doReturn issuerMetadata
         onBlocking { credentialsCount() } doReturn 1
     }
 

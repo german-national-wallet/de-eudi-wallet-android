@@ -22,17 +22,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sprind.wallet.networklogic.common.NetworkFailure
-import java.time.ZoneId
-import java.util.Locale
+import org.sprind.wallet.uilogic.component.dialog.TimeLeft
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
-private val RETRY_AT = Instant.parse("2026-10-24T10:05:00Z")
-private val BERLIN = ZoneId.of("Europe/Berlin")
+private val NOW = Instant.parse("2026-10-24T10:00:00Z")
 
 class NetworkFailureDialogTest {
 
-    private var retries = 0
-    private var dismissals = 0
+    private val calls = mutableListOf<String>()
 
     @Test
     fun `a timeout shows the slow internet dialog, whose button retries`() {
@@ -42,40 +40,33 @@ class NetworkFailureDialogTest {
         assertEquals(R.string.global_timeout_slow_internet_error_paragraph, config.bodyTextRes)
         assertTrue(config.bodyTextArgs.isEmpty())
         assertEquals(R.string.global_timeout_slow_internet_error_prim_button, config.primaryButtonTextRes)
+        assertNull(config.primaryButtonEnabledAt)
         assertNull(config.secondaryButtonTextRes)
         assertNull(config.errorCode)
         assertNull(config.traceId)
 
         config.onPrimaryButtonClick()
         config.onDismiss()
-        assertEquals(1, retries)
-        assertEquals(1, dismissals)
+        assertEquals(listOf("retry", "dismiss"), calls)
     }
 
     @Test
-    fun `a rate limit gives the local time to retry at, and its button only dismisses`() {
-        val config = NetworkFailure.RateLimited(RETRY_AT).toConfig(locale = Locale.GERMANY)
+    fun `a rate limit counts down to retrying in the body, and can be cancelled`() {
+        val config = NetworkFailure.RateLimited(NOW + 5.minutes).toConfig()
 
-        assertEquals(R.string.global_timeout_too_many_requests_title, config.titleRes)
+        assertEquals(R.string.global_server_busy_title, config.titleRes)
         assertEquals(R.string.global_timeout_too_many_requests_paragraph_dev, config.bodyTextRes)
-        assertEquals(listOf("12:05"), config.bodyTextArgs)
-        assertEquals(R.string.global_timeout_too_many_requests_prim_button, config.primaryButtonTextRes)
+        assertEquals(listOf(TimeLeft(until = NOW + 5.minutes)), config.bodyTextArgs)
+        assertEquals(NOW + 5.minutes, config.primaryButtonEnabledAt)
+        assertEquals(R.string.global_timeout_slow_internet_error_prim_button, config.primaryButtonTextRes)
+        assertEquals(R.string.global_cancel_button, config.secondaryButtonTextRes)
         assertNull(config.errorCode)
         assertNull(config.traceId)
 
         config.onPrimaryButtonClick()
-        assertEquals(0, retries)
-        assertEquals(1, dismissals)
-    }
-
-    @Test
-    fun `the retry time follows the locale`() {
-        val config = NetworkFailure.RateLimited(RETRY_AT).toConfig(locale = Locale.US)
-
-        // The narrow no-break space before "PM" depends on the CLDR version, so only digits and
-        // the period are checked.
-        val time = config.bodyTextArgs.single() as String
-        assertTrue(time, time.startsWith("12:05") && time.endsWith("PM"))
+        config.onSecondaryButtonClick()
+        config.onDismiss()
+        assertEquals(listOf("retry", "dismiss", "dismiss"), calls)
     }
 
     @Test
@@ -85,17 +76,14 @@ class NetworkFailureDialogTest {
         assertEquals(R.string.global_error_title, config.titleRes)
         assertEquals(R.string.global_error_paragraph, config.bodyTextRes)
         assertTrue(config.bodyTextArgs.isEmpty())
+        assertNull(config.primaryButtonEnabledAt)
 
         config.onPrimaryButtonClick()
-
-        assertEquals(1, retries)
-        assertEquals(0, dismissals)
+        assertEquals(listOf("retry"), calls)
     }
 
-    private fun NetworkFailure.toConfig(locale: Locale = Locale.GERMANY) = toErrorDialogConfig(
-        onRetry = { retries++ },
-        onDismiss = { dismissals++ },
-        zone = BERLIN,
-        locale = locale,
+    private fun NetworkFailure.toConfig() = toErrorDialogConfig(
+        onRetry = { calls += "retry" },
+        onDismiss = { calls += "dismiss" },
     )
 }

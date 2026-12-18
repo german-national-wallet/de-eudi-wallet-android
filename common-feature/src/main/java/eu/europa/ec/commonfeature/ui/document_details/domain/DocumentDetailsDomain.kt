@@ -18,24 +18,10 @@ package eu.europa.ec.commonfeature.ui.document_details.domain
 
 import eu.europa.ec.eudi.wallet.document.DocumentId
 import eu.europa.ec.eudi.wallet.document.ElementIdentifier
-import eu.europa.ec.corelogic.model.DocumentIdentifier
-import eu.europa.ec.eudi.wallet.document.metadata.IssuerMetadata
 
 data class DocumentItem(
     val elementIdentifier: ElementIdentifier,
     val value: String,
     val readableName: String,
     val docId: DocumentId
-)
-
-data class DocumentDetailsDomain(
-    val docName: String,
-    val docId: DocumentId,
-    val documentIdentifier: DocumentIdentifier,
-    val documentExpirationDateFormatted: String,
-    val documentHasExpired: Boolean,
-    val documentImage: String,
-    val userFullName: String?,
-    val detailsItems: List<DocumentItem>,
-    val issuerMetadata: List<IssuerMetadata.Claim>? = null,
 )

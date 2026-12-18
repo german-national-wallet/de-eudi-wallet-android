@@ -51,15 +51,16 @@ fun authorizationExpiredDialogConfig(
  * back, so the user has to choose one of the buttons.
  *
  * @param onCancel Abandons the issuance for the wallet overview.
- * @param onDismiss Called by the rate limit's "Retry later" button, which must leave the failed
- * step, as the issuance cannot continue.
+ * @param onDismiss Called by the rate limit's "Cancel" button, which must leave the failed step, as
+ * the issuance cannot continue.
  */
 fun NetworkFailure.toPidIssuanceErrorDialogConfig(
     onRetry: () -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
 ): GenericErrorDialogConfig {
-    val config = toErrorDialogConfig(onRetry = onRetry, onDismiss = onDismiss).copy(dismissable = false)
+    val config = toErrorDialogConfig(onRetry = onRetry, onDismiss = onDismiss)
+        .copy(dismissable = false)
     return when (this) {
         NetworkFailure.Timeout -> config.copy(
             // The only "Cancel process" text there is. It comes from the PAR-expired section of the

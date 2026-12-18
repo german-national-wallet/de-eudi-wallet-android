@@ -25,6 +25,7 @@ import org.sprind.wallet.assemblylogic.controller.PlatformAuthenticationProvider
 import org.sprind.wallet.assemblylogic.controller.WalletRevocationResetCoordinator
 import org.sprind.wallet.assemblylogic.controller.WalletRevokedProvider
 import org.sprind.wallet.assemblylogic.controller.WalletRevokedProviderImpl
+import org.sprind.wallet.businesslogic.controller.deviceunusable.WalletDataWiper
 import org.sprind.wallet.corelogic.config.PidConfigurationOverridesProvider
 import eu.europa.ec.analyticslogic.di.LogicAnalyticsModule
 import eu.europa.ec.authenticationlogic.di.LogicAuthenticationModule
@@ -66,6 +67,12 @@ private val featureFlagStorageModule = module {
     singleOf(::WalletRevokedProviderImpl).bind<WalletRevokedProvider>()
     singleOf(::PidConfigurationOverridesProviderImpl).bind<PidConfigurationOverridesProvider>()
     singleOf(::WalletRevocationResetCoordinator)
+    // The device-unusable wipe reuses the revocation reset: the same data goes, and the reset's
+    // cleanups (revocation-code confirmation, push registration time) apply just as well.
+    // Known and accepted: the reset also clears the revoked flag. The two blocks cannot overlap in
+    // practice (a revoked wallet never reaches the MDVM to get DEVICE_UNUSABLE, and a blocked one
+    // never reaches it to learn it was revoked), and DeviceUnusable outranks WalletRevoked anyway.
+    single<WalletDataWiper> { WalletDataWiper { get<WalletRevocationResetCoordinator>().reset() } }
     singleOf(::AppBlockingControllerImpl).bind<AppBlockingController>()
 }
 

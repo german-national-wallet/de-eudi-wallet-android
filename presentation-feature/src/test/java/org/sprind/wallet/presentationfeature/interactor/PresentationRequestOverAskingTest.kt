@@ -46,6 +46,7 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.multipaz.presentment.CredentialPresentmentSetOptionMemberMatch
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.sprind.wallet.corelogic.model.OverAskedClaimDomain
 import org.sprind.wallet.corelogic.model.RelyingPartyRegistrationStatus
 
@@ -86,6 +87,7 @@ class PresentationRequestOverAskingTest {
             walletCoreDocumentsController = walletCoreDocumentsController,
             walletPinUnBlockTimeStorageController = walletPinUnBlockTimeStorageController,
             logController = logController,
+            reissuanceTracker = ReissuanceTracker(),
         )
     }
 

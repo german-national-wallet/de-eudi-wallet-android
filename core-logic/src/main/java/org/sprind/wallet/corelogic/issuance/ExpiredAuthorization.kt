@@ -26,8 +26,8 @@ import eu.europa.ec.eudi.openid4vci.CredentialIssuanceError.AccessTokenRequestFa
 private val EXPIRED_AUTHORIZATION_ERRORS = setOf("invalid_request", "invalid_request_uri", "expired_token")
 
 /**
- * The authorization server redirected back after the eID step with an OAuth error instead of an
- * authorization code (RFC 6749, section 4.1.2.1).
+ * The authorization server redirected back, after the eID step or from the Custom Tab, with an OAuth
+ * error instead of an authorization code (RFC 6749, section 4.1.2.1).
  */
 class AuthorizationRedirectException(
     val error: String,

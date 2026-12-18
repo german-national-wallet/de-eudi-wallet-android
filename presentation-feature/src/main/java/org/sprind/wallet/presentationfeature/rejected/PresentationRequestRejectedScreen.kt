@@ -55,9 +55,12 @@ object PresentationRequestRejectedTestTags {
 
 /**
  * Shown after the wallet refused a presentation request on the user's behalf (Figma
- * "We do not trust the verifier", WD-5006): both variants offer "Report a suspicion" and
- * "To overview".
+ * "We do not trust the verifier", WD-5006): both variants offer "To overview", and
+ * "Report a suspicion" when there is an authority to report to.
  *
+ * @param reportUri The supervisory authority named by the relying party's validated
+ *   registration certificate. Without one there is nowhere to report to, so the report
+ *   button is not shown (WD-4359): the wallet has no default authority to send the user to.
  * @param redirectUri Where the verifier asked to send the user after the refusal; the
  *   close button follows it. The design has no "Back to service" button.
  */
@@ -65,7 +68,6 @@ object PresentationRequestRejectedTestTags {
 fun PresentationRequestRejectedScreen(
     navController: NavController,
     reason: RequestRejectionReason,
-    fallbackReportUrl: String,
     reportUri: String? = null,
     redirectUri: String? = null,
 ) {
@@ -85,7 +87,7 @@ fun PresentationRequestRejectedScreen(
         reason = reason,
         onCloseClick = backToService ?: { navController.navigateToDashboard() },
         onOverviewClick = { navController.navigateToDashboard() },
-        onReportClick = { pendingLink = reportUri ?: fallbackReportUrl },
+        onReportClick = reportUri?.let { uri -> { pendingLink = uri } },
     )
 
     pendingLink?.let { link ->
@@ -107,7 +109,7 @@ private fun Screen(
     reason: RequestRejectionReason,
     onCloseClick: () -> Unit = {},
     onOverviewClick: () -> Unit = {},
-    onReportClick: () -> Unit = {},
+    onReportClick: (() -> Unit)? = null,
 ) {
     val copy = reason.rejectionCopy()
 
@@ -121,15 +123,18 @@ private fun Screen(
         onBack = onOverviewClick,
         closeModifier = Modifier.testTag(PresentationRequestRejectedTestTags.CLOSE),
     ) {
-        ExternalLinkButton(
-            type = ButtonType.PRIMARY,
-            textRes = copy.reportButton,
-            onClick = onReportClick,
-        )
+        if (onReportClick != null) {
+            ExternalLinkButton(
+                type = ButtonType.PRIMARY,
+                textRes = copy.reportButton,
+                onClick = onReportClick,
+            )
+        }
         WrapButton(
             modifier = Modifier.fillMaxWidth(),
             buttonConfig = ButtonConfig(
-                type = ButtonType.SECONDARY,
+                // The only answer left is the main one.
+                type = if (onReportClick != null) ButtonType.SECONDARY else ButtonType.PRIMARY,
                 onClick = onOverviewClick,
             ),
         ) {
@@ -153,8 +158,8 @@ private fun RequestRejectionReason.rejectionCopy(): RejectionCopy = when (this) 
         testTag = PresentationRequestRejectedTestTags.OVER_ASKING,
     )
 
-    // An unvalidated certificate names no authority to report to, so reporting falls back
-    // to the default complaint page.
+    // An unvalidated certificate names no authority to report to, so in practice this
+    // variant shows no report button.
     RequestRejectionReason.NOT_REGISTERED -> RejectionCopy(
         title = R.string.pid_presentation_dialog_rp_unkown_title,
         paragraph = R.string.pid_presentation_dialog_rp_unkown_paragraph_cert_failed,
@@ -175,7 +180,7 @@ private fun NavController.navigateToDashboard() {
 @Composable
 private fun PresentationRequestRejectedOverAskingPreview() {
     PreviewTheme {
-        Screen(reason = RequestRejectionReason.OVER_ASKING)
+        Screen(reason = RequestRejectionReason.OVER_ASKING, onReportClick = {})
     }
 }
 

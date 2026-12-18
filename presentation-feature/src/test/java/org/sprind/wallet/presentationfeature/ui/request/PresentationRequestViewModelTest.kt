@@ -74,6 +74,7 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.mockito.kotlin.wheneverBlocking
 import org.multipaz.request.MdocRequestedClaim
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -85,10 +86,12 @@ import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolder
 import org.sprind.wallet.authenticationlogic.provider.RwscaPinSessionHolderImpl
 import org.sprind.wallet.businesslogic.model.UserPinImpl
 import org.sprind.wallet.commonfeature.interactor.DocumentDeletionPartialState
+import org.sprind.wallet.commonfeature.ui.relyingpartydetails.RelyingPartyDetails
+import org.sprind.wallet.corelogic.model.ProviderInfo
 import org.sprind.wallet.corelogic.presentationerror.PresentationError
 import org.sprind.wallet.networklogic.connectivity.ConnectivityChecker
-import org.sprind.wallet.networklogic.rwsca.model.error.RwscaErrorResponse
 import org.sprind.wallet.networklogic.mdvm.model.error.MdvmErrorType
+import org.sprind.wallet.networklogic.rwsca.model.error.RwscaErrorResponse
 import org.sprind.wallet.networklogic.rwsca.model.error.RwscaErrorType
 import org.sprind.wallet.presentationfeature.error.BlockingErrorReason
 import org.sprind.wallet.presentationfeature.error.presentationErrorRoute
@@ -573,6 +576,94 @@ class PresentationRequestViewModelTest {
                 "https://authority.example.invalid/complaint",
                 subject.viewState.value.reportUrl,
             )
+        }
+
+    @Test
+    fun `the relying party row opens its service details, titled with the name the screen shows`() =
+        coroutineRule.runTest {
+            val relyingParty = ProviderInfo(
+                name = "Example Service",
+                legalName = "Example Service GmbH",
+                identifier = "LEIXG-529900T8BM49AURSDO55",
+                country = "DE",
+                privacyPolicyUri = null,
+                supportUri = "https://service.example.invalid/support",
+                supervisoryAuthorityUri = "https://authority.example.invalid/complaint",
+            )
+            givenRequest(
+                PresentationRequestInteractorPartialState.Success(
+                    verifierName = "Verifier",
+                    verifierIsTrusted = true,
+                    requestDocuments = listOf(requestDocumentItemUi(DocumentType.EAA)),
+                    reportUri = "https://authority.example.invalid/complaint",
+                    relyingParty = relyingParty,
+                )
+            )
+            subject.setEvent(Event.DoWork)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.RelyingPartyDetailsClicked)
+
+                val details = assertIs<Effect.Navigation.OpenRelyingPartyDetails>(awaitItem()).details
+                assertEquals(
+                    RelyingPartyDetails(
+                        title = "Verifier",
+                        name = "Example Service",
+                        country = "DE",
+                        identifier = "LEIXG-529900T8BM49AURSDO55",
+                        supervisoryAuthorityUri = "https://authority.example.invalid/complaint",
+                    ),
+                    details,
+                )
+            }
+        }
+
+    @Test
+    fun `without a validated certificate the service details show only the name and offer no report`() =
+        coroutineRule.runTest {
+            whenever(resourceProvider.getString(R.string.generic_default_relying_party_name))
+                .thenReturn("Unknown service")
+            givenRequest(
+                PresentationRequestInteractorPartialState.Success(
+                    verifierName = null,
+                    verifierIsTrusted = false,
+                    requestDocuments = listOf(requestDocumentItemUi(DocumentType.EAA)),
+                )
+            )
+            subject.setEvent(Event.DoWork)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.RelyingPartyDetailsClicked)
+
+                val details = assertIs<Effect.Navigation.OpenRelyingPartyDetails>(awaitItem()).details
+                assertEquals(RelyingPartyDetails(title = "Unknown service", name = "Unknown service"), details)
+            }
+        }
+
+    @Test
+    fun `a certificate that names no one still offers its report in the service details`() =
+        coroutineRule.runTest {
+            givenRequest(
+                PresentationRequestInteractorPartialState.Success(
+                    verifierName = "Verifier",
+                    verifierIsTrusted = true,
+                    requestDocuments = listOf(requestDocumentItemUi(DocumentType.EAA)),
+                    reportUri = "https://authority.example.invalid/complaint",
+                    relyingParty = null,
+                )
+            )
+            subject.setEvent(Event.DoWork)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            subject.effect.runFlowTest {
+                subject.setEvent(Event.RelyingPartyDetailsClicked)
+
+                val details = assertIs<Effect.Navigation.OpenRelyingPartyDetails>(awaitItem()).details
+                assertEquals("Verifier", details.name)
+                assertEquals("https://authority.example.invalid/complaint", details.supervisoryAuthorityUri)
+            }
         }
 
     @Test
@@ -1078,6 +1169,249 @@ class PresentationRequestViewModelTest {
             verify(presentationRequestInteractor, times(2)).sendRequestedDocuments()
         }
 
+    @Test
+    fun `a wrong PIN with one try left shows the last-try warning`() =
+        coroutineRule.runTest {
+            val processStates = MutableSharedFlow<PresentationRequestProcessPartialState>()
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            whenever(presentationRequestInteractor.processRequest()).thenReturn(processStates)
+            whenever(presentationRequestInteractor.sendRequestedDocuments()).thenReturn(
+                PresentationDocumentSubmissionPartialState.Failure.WrongPin(
+                    triesRemaining = 1,
+                    iso8601utcTime = "",
+                ),
+            )
+            whenever(
+                resourceProvider.getString(R.string.pid_presentation_wallet_pin_entry_error_wrong_pin_2nd)
+            ).thenReturn("last try")
+
+            subject.typeIntoPinField("111111")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+            processStates.emit(PresentationRequestProcessPartialState.RequestReadyToBeSent)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            assertEquals("last try", subject.viewState.value.pinState.supportingText)
+        }
+
+    @Test
+    fun `a failed PIN verification with one try left shows the last-try warning`() =
+        coroutineRule.runTest {
+            whenever(resourceProvider.getString(R.string.pid_presentation_wallet_pin_entry_error_wrong_pin_2nd))
+                .thenReturn("last try")
+            givenPinSessionFails(
+                RwscaError.FromRwsca(
+                    RwscaErrorType.PIN_VERIFICATION_FAILED,
+                    serverResponse = RwscaErrorResponse(
+                        code = RwscaErrorType.PIN_VERIFICATION_FAILED.code,
+                        tryCounter = 1,
+                    ),
+                )
+            )
+
+            subject.typeIntoPinField("111111")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            assertEquals("last try", subject.viewState.value.pinState.supportingText)
+        }
+
+    // region PID refresh with the refresh token
+
+    @Test
+    fun `an expired PID is re-issued with the PIN entered for consent, then its claims are shown`() =
+        coroutineRule.runTest {
+            whenever(resourceProvider.getString(R.string.pid_refresh_presentation_pin_entry_paragraph))
+                .thenReturn("renew")
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            whenever(presentationRequestInteractor.refreshPidAndRematch()).thenReturn(pidRequest())
+
+            reachRefreshPin()
+            assertEquals("renew", subject.viewState.value.headerConfig.description)
+
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            verify(presentationRequestInteractor).refreshPidAndRematch()
+            verify(presentationRequestInteractor, never()).processRequest()
+            assertEquals(RequestScreenStep.CredentialPreview, subject.viewState.value.currentStep)
+            assertEquals(1, subject.viewState.value.claimItems.size)
+            assertFalse(subject.viewState.value.isLoading)
+        }
+
+    @Test
+    fun `after the refresh, sharing reuses the open PIN session instead of asking again`() =
+        coroutineRule.runTest {
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            whenever(rwscaPinHandler.hasPinSessionValidFor(any())).thenReturn(true)
+            whenever(presentationRequestInteractor.refreshPidAndRematch()).thenReturn(pidRequest())
+            whenever(presentationRequestInteractor.processRequest())
+                .thenReturn(flowOf(PresentationRequestProcessPartialState.Success))
+            reachRefreshPin()
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            subject.viewState.value.onContinueAction()
+            coroutineRule.testScope.advanceUntilIdle()
+
+            verify(rwscaPinHandler, times(1)).startPinSession(any())
+            verify(presentationRequestInteractor).processRequest()
+            verify(presentationRequestInteractor).reissueLowBatchDocumentsIfNeeded()
+        }
+
+    @Test
+    fun `after the refresh, a PIN session about to expire is not reused`() =
+        coroutineRule.runTest {
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            whenever(rwscaPinHandler.hasPinSessionValidFor(any())).thenReturn(false)
+            whenever(presentationRequestInteractor.refreshPidAndRematch()).thenReturn(pidRequest())
+            reachRefreshPin()
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            subject.viewState.value.onContinueAction()
+
+            assertEquals(RequestScreenStep.EnterPin, subject.viewState.value.currentStep)
+            verify(presentationRequestInteractor, never()).processRequest()
+        }
+
+    @Test
+    fun `a rejected refresh falls back to adding the Digital ID with the eID card`() =
+        coroutineRule.runTest {
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            whenever(presentationRequestInteractor.refreshPidAndRematch())
+                .thenReturn(noData().copy(missingPid = true))
+            whenever(presentationRequestInteractor.rejectPresentation())
+                .thenReturn(PresentationRejectionPartialState.Delivered)
+            whenever(telemetry.currentTraceId()).thenReturn("trace")
+            reachRefreshPin()
+
+            subject.effect.runFlowTest {
+                subject.typeIntoPinField("123456")
+                subject.setEvent(Event.ConfirmPin)
+                coroutineRule.testScope.advanceUntilIdle()
+
+                assertIs<Effect.HideKeyboard>(awaitItem())
+                val effect = assertIs<Effect.Navigation.SwitchScreen>(awaitItem())
+                assertEquals(presentationErrorRoute(BlockingErrorReason.MISSING_PID, "trace"), effect.screenRoute)
+            }
+            verify(presentationRequestInteractor).rejectPresentation()
+            verify(rwscaPinHandler).clearPinSession()
+        }
+
+    @Test
+    fun `a refresh that may succeed on another try asks for the PIN again`() =
+        coroutineRule.runTest {
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            whenever(presentationRequestInteractor.refreshPidAndRematch())
+                .thenReturn(PresentationRequestInteractorPartialState.PidRefreshFailed("HTTP 429"))
+            reachRefreshPin()
+
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            assertNotNull(subject.viewState.value.errorDialog)
+            assertEquals(RequestScreenStep.EnterPin, subject.viewState.value.currentStep)
+            assertFalse(subject.viewState.value.isLoading)
+            verify(rwscaPinHandler).clearPinSession()
+            verify(presentationRequestInteractor, never()).rejectPresentation()
+
+            whenever(presentationRequestInteractor.refreshPidAndRematch()).thenReturn(pidRequest())
+            subject.setEvent(Event.DismissError)
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            assertEquals(RequestScreenStep.CredentialPreview, subject.viewState.value.currentStep)
+        }
+
+    @Test
+    fun `back is ignored while the refresh runs`() =
+        coroutineRule.runTest {
+            val refresh = CompletableDeferred<PresentationRequestInteractorPartialState>()
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            wheneverBlocking { presentationRequestInteractor.refreshPidAndRematch() }
+                .doSuspendableAnswer { refresh.await() }
+            reachRefreshPin()
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+            assertTrue(subject.viewState.value.isLoading)
+
+            subject.setEvent(Event.OnBackPressed)
+
+            assertEquals(RequestScreenStep.EnterPin, subject.viewState.value.currentStep)
+            refresh.complete(pidRequest())
+            coroutineRule.testScope.advanceUntilIdle()
+        }
+
+    @Test
+    fun `a wrong PIN keeps the refresh pending`() =
+        coroutineRule.runTest {
+            givenPinSessionFails(
+                RwscaError.FromRwsca(
+                    RwscaErrorType.PIN_VERIFICATION_FAILED,
+                    serverResponse = RwscaErrorResponse(
+                        code = "PIN_VERIFICATION_FAILED",
+                        description = "wrong PIN",
+                        timestamp = "2026-01-01T00:00:00Z",
+                        traceId = "trace",
+                        tryCounter = 2,
+                        tryAllowedAfter = null,
+                    ),
+                )
+            )
+            reachRefreshPin()
+
+            subject.typeIntoPinField("111111")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            verify(presentationRequestInteractor, never()).refreshPidAndRematch()
+            assertEquals(RequestScreenStep.EnterPin, subject.viewState.value.currentStep)
+            assertNotNull(subject.viewState.value.pinState.supportingText)
+        }
+
+    @Test
+    fun `back from the PIN of a pending refresh returns to the verifier info`() =
+        coroutineRule.runTest {
+            reachRefreshPin()
+
+            subject.setEvent(Event.OnBackPressed)
+
+            assertEquals(RequestScreenStep.Initial, subject.viewState.value.currentStep)
+            subject.viewState.value.onContinueAction()
+            assertEquals(RequestScreenStep.EnterPin, subject.viewState.value.currentStep)
+        }
+
+    /** Receives a request only a refreshed PID can answer and continues to its PIN step. */
+    private suspend fun reachRefreshPin() {
+        val sessionEvents = startRequest()
+        sessionEvents.emit(
+            PresentationRequestInteractorPartialState.PidRefreshRequired(
+                verifierName = "Verifier",
+                verifierIsTrusted = true,
+            )
+        )
+        coroutineRule.testScope.advanceUntilIdle()
+        assertEquals(RequestScreenStep.Initial, subject.viewState.value.currentStep)
+        assertTrue(subject.viewState.value.claimItems.isEmpty())
+
+        subject.viewState.value.onContinueAction()
+        assertEquals(RequestScreenStep.EnterPin, subject.viewState.value.currentStep)
+    }
+
+    private fun pidRequest() = PresentationRequestInteractorPartialState.Success(
+        verifierName = "Verifier",
+        verifierIsTrusted = true,
+        requestDocuments = listOf(requestDocumentItemUi(documentType = DocumentType.PID)),
+    )
+
+    // endregion
+
     // endregion
 
     private fun startRequest(): MutableSharedFlow<PresentationRequestInteractorPartialState> {
@@ -1280,24 +1614,158 @@ class PresentationRequestViewModelTest {
             assertNull(dialog.secondaryButtonTextRes)
         }
 
-    private suspend fun givenVerifierRejectsTheResponse() =
-        givenSendingTheResponseFails(PresentationError.RelyingPartySideSubType.RELYING_PARTY_REJECTED)
+    // region WD-5480: a rejection that carries a redirect_uri
 
-    private suspend fun givenSendingTheResponseFails(subType: PresentationError.RelyingPartySideSubType) {
-        whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
-        whenever(presentationRequestInteractor.processRequest()).thenReturn(
-            flowOf(
-                PresentationRequestProcessPartialState.Failure(
-                    PresentationError.RelyingPartySide(
-                        traceId = "rejected-trace-id",
-                        cause = null,
-                        displayMessage = "rejected",
-                        subType = subType,
-                    )
+    @Test
+    fun `with a PIN, a rejection with a redirect reaches only processRequest, so no dialog shows before the redirect`() =
+        // Both collectors observe the same transfer events. Entering the PIN stops the request
+        // loader; if it kept running, it would show the rejection dialog before the redirect.
+        coroutineRule.runTest {
+            val sessionEvents = startRequest()
+            sessionEvents.emit(pidRequest())
+            coroutineRule.testScope.advanceUntilIdle()
+            val processEvents = MutableSharedFlow<PresentationRequestProcessPartialState>()
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            whenever(presentationRequestInteractor.processRequest()).thenReturn(processEvents)
+
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+            val rejected = rejection(redirectUri = REJECTION_REDIRECT)
+            sessionEvents.emit(PresentationRequestInteractorPartialState.Failure(rejected.error))
+            coroutineRule.testScope.advanceUntilIdle()
+            processEvents.emit(rejected)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            assertNull(subject.viewState.value.errorDialog)
+            val deepLink = subject.effect.awaitFirstOf<Effect.Navigation.DeepLink>()
+            assertEquals(REJECTION_REDIRECT.toString(), deepLink.link.toString())
+        }
+
+    @Test
+    fun `when the verifier rejects the response with a redirect, the URI is opened, then the Dashboard, without the dialog`() =
+        coroutineRule.runTest {
+            givenVerifierRejectsTheResponse(redirectUri = REJECTION_REDIRECT)
+
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+
+            val deepLink = subject.effect.awaitFirstOf<Effect.Navigation.DeepLink>()
+            assertEquals(REJECTION_REDIRECT.toString(), deepLink.link.toString())
+            val exit = subject.effect.awaitFirstOf<Effect.Navigation.SwitchScreen>()
+            assertEquals(DashboardScreens.Dashboard.screenRoute, exit.screenRoute)
+            assertEquals(ModuleRoute.PresentationModule.route, exit.popUpRoute)
+            assertNull(subject.viewState.value.errorDialog)
+        }
+
+    @Test
+    fun `when the verifier rejects the response with a redirect, the batch refresh finishes before the teardown`() =
+        // The credentials were sent, so their batch is refreshed as after a success, and the
+        // refresh signs with the PIN session that the teardown clears.
+        coroutineRule.runTest {
+            givenVerifierRejectsTheResponse(redirectUri = REJECTION_REDIRECT)
+
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+
+            inOrder(presentationRequestInteractor) {
+                verify(presentationRequestInteractor).reissueLowBatchDocumentsIfNeeded()
+                verify(presentationRequestInteractor).stopPresentation()
+            }
+        }
+
+    @Test
+    fun `after the hand-off to the loading screen, a rejection with a redirect is left to it`() =
+        // A presentation that needs a PIN and a biometric unlock: the loading screen follows it.
+        coroutineRule.runTest {
+            whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+            whenever(presentationRequestInteractor.processRequest()).thenReturn(
+                flowOf(
+                    PresentationRequestProcessPartialState.UserAuthenticationRequired(emptyList()),
+                    rejection(redirectUri = REJECTION_REDIRECT),
                 )
             )
+
+            subject.typeIntoPinField("123456")
+            subject.setEvent(Event.ConfirmPin)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            val handover = subject.effect.awaitFirstOf<Effect.Navigation.SwitchScreen>()
+            assertEquals(PresentationScreens.PresentationLoading.screenRoute, handover.screenRoute)
+            assertNull(subject.viewState.value.errorDialog)
+            verify(presentationRequestInteractor, never()).reissueLowBatchDocumentsIfNeeded()
+        }
+
+    @Test
+    fun `after the hand-off without a PIN, the request loader leaves a rejection with a redirect to the loading screen`() =
+        // A presentation that needs only a biometric unlock never starts processRequest(): the
+        // collector still running here is the one that loaded the request.
+        coroutineRule.runTest {
+            val sessionEvents = startRequest()
+            sessionEvents.emit(eaaRequest())
+            coroutineRule.testScope.advanceUntilIdle()
+            subject.setEvent(Event.StickyButtonPressed)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            sessionEvents.emit(PresentationRequestInteractorPartialState.Failure(rejection(redirectUri = REJECTION_REDIRECT).error))
+            coroutineRule.testScope.advanceUntilIdle()
+
+            assertNull(subject.viewState.value.errorDialog)
+        }
+
+    @Test
+    fun `after the hand-off without a PIN, a rejection without a redirect still shows the dialog here`() =
+        // The loading screen tears down and comes back here, so this screen shows it, as before.
+        coroutineRule.runTest {
+            val sessionEvents = startRequest()
+            sessionEvents.emit(eaaRequest())
+            coroutineRule.testScope.advanceUntilIdle()
+            subject.setEvent(Event.StickyButtonPressed)
+            coroutineRule.testScope.advanceUntilIdle()
+
+            sessionEvents.emit(PresentationRequestInteractorPartialState.Failure(rejection().error))
+            coroutineRule.testScope.advanceUntilIdle()
+
+            val dialog = assertNotNull(subject.viewState.value.errorDialog)
+            assertEquals(R.string.pid_presentation_service_rejection_title, dialog.titleRes)
+        }
+
+    // endregion
+
+    private suspend fun givenVerifierRejectsTheResponse(redirectUri: URI? = null) =
+        givenSendingTheResponseFails(
+            PresentationError.RelyingPartySideSubType.RELYING_PARTY_REJECTED,
+            redirectUri,
+        )
+
+    private suspend fun givenSendingTheResponseFails(
+        subType: PresentationError.RelyingPartySideSubType,
+        redirectUri: URI? = null,
+    ) {
+        whenever(rwscaPinHandler.startPinSession(any())).thenReturn(StartPinSessionResult.Success)
+        whenever(presentationRequestInteractor.processRequest()).thenReturn(
+            flowOf(rejection(subType, redirectUri))
         )
     }
+
+    private fun eaaRequest() = PresentationRequestInteractorPartialState.Success(
+        verifierName = "Verifier",
+        verifierIsTrusted = true,
+        requestDocuments = listOf(requestDocumentItemUi(DocumentType.EAA)),
+    )
+
+    private fun rejection(
+        subType: PresentationError.RelyingPartySideSubType = PresentationError.RelyingPartySideSubType.RELYING_PARTY_REJECTED,
+        redirectUri: URI? = null,
+    ) = PresentationRequestProcessPartialState.Failure(
+        PresentationError.RelyingPartySide(
+            traceId = "rejected-trace-id",
+            cause = null,
+            displayMessage = "rejected",
+            subType = subType,
+            redirectUri = redirectUri,
+        )
+    )
 
     //region WD-5012: relying party timeout
 
@@ -1906,6 +2374,8 @@ class PresentationRequestViewModelTest {
             mainContentData = ListItemMainContentData.Text("value"),
         )
 }
+
+private val REJECTION_REDIRECT = URI.create("https://verifier.example.com/expired")
 
 /**
  * Types [code] into the screen's code buffer, standing in for the field the user would use. The

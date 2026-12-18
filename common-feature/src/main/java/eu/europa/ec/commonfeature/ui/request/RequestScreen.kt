@@ -105,7 +105,6 @@ import org.sprind.wallet.uilogic.component.dialog.RedirectInfoDialogConfig
 fun RequestScreen(
     navController: NavController,
     viewModel: RequestViewModel,
-    fallbackReportUrl: String,
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -138,10 +137,13 @@ fun RequestScreen(
                 onDismiss = {
                     viewModel.setEvent(Event.DismissClickOnCancelConfirmationDialog)
                 },
-                link = ConfirmationDialogLink(
-                    text = stringResource(R.string.pid_presentation_dialog_rp_rejection_sec_button),
-                    onClick = { pendingReportLink = state.reportUrl ?: fallbackReportUrl },
-                ),
+                // Only an authority named by the relying party's certificate is offered (WD-4359).
+                link = state.reportUrl?.let { reportUrl ->
+                    ConfirmationDialogLink(
+                        text = stringResource(R.string.pid_presentation_dialog_rp_rejection_sec_button),
+                        onClick = { pendingReportLink = reportUrl },
+                    )
+                },
             )
         )
     }
@@ -263,6 +265,8 @@ private fun onNavigationRequested(
         is Effect.Navigation.DeepLink -> {
             context.openDeepLink(navigationEffect.link)
         }
+
+        is Effect.Navigation.OpenRelyingPartyDetails -> navController.navigate(navigationEffect.details)
     }
 }
 
@@ -323,7 +327,7 @@ private fun Content(
         genericErrorDialogConfig = state.errorDialog,
         topBar = toolbar,
         isLoading = state.isLoading,
-        loadingText = if (state.currentStep == RequestScreenStep.Initial) {
+        loadingText = state.loadingText ?: if (state.currentStep == RequestScreenStep.Initial) {
             stringResource(R.string.pid_presentation_loading_credential_title_2)
         } else {
             stringResource(R.string.pid_presentation_loading_title_2)
@@ -365,6 +369,7 @@ private fun Content(
                 title = state.headerConfig.title.orEmpty(),
                 serviceName = state.verifierName,
                 purpose = state.purpose,
+                onServiceClick = { onEventSend(Event.RelyingPartyDetailsClicked) },
             )
         } else {
             // Scrollable main content
@@ -466,6 +471,7 @@ private fun RpInfoBody(
     title: String,
     serviceName: String?,
     purpose: String?,
+    onServiceClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     ProvideContentTemplateStyle(
@@ -480,11 +486,11 @@ private fun RpInfoBody(
             extraContent = {
                 Column(verticalArrangement = Arrangement.spacedBy(SPACING_LARGE.dp)) {
                     OrganisationRow(
-                        name = serviceName?.takeIf { it.isNotBlank() }
-                            ?: stringResource(R.string.generic_default_relying_party_name),
+                        name = serviceName.orDefaultRelyingPartyName { stringResource(it) },
                         icon = AppIcons.Transfer,
                         style = OrganisationRowDefaults.service,
                         trailingIcon = AppIcons.Info,
+                        onClick = onServiceClick,
                     )
                     ContentNotice(icon = AppIcons.Info, style = BannerStyle.ACCENTED) {
                         Column(verticalArrangement = Arrangement.spacedBy(SPACING_SMALL.dp)) {

@@ -49,6 +49,7 @@ import org.multipaz.credential.Credential
 import org.multipaz.document.Document
 import org.multipaz.presentment.CredentialMatchSourceOpenID4VP
 import org.multipaz.presentment.CredentialPresentmentSetOptionMemberMatch
+import org.sprind.wallet.corelogic.controller.ReissuanceTracker
 import org.sprind.wallet.corelogic.model.RelyingPartyRegistrationStatus
 import java.util.Locale
 
@@ -100,6 +101,7 @@ class PresentationRequestClaimlessQueryTest {
             walletCoreDocumentsController = walletCoreDocumentsController,
             walletPinUnBlockTimeStorageController = walletPinUnBlockTimeStorageController,
             logController = logController,
+            reissuanceTracker = ReissuanceTracker(),
         )
     }
 

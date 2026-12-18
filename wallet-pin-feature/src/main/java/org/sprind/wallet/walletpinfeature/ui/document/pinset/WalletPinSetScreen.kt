@@ -79,8 +79,8 @@ private fun onNavigationRequested(
     when (navigationEffect) {
         is Effect.Navigation.SwitchScreen -> {
             navController.navigate(navigationEffect.screenRoute) {
-                popUpTo(IssuanceScreens.AddDocument.screenRoute) {
-                    inclusive = navigationEffect.inclusive
+                popUpTo(IssuanceScreens.WalletPinSet.screenRoute) {
+                    inclusive = true
                 }
             }
         }

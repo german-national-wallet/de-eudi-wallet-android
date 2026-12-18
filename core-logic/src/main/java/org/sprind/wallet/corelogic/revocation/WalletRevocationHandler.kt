@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 import org.sprind.wallet.authenticationlogic.controller.mdvm.MdvmKeyManager
 import org.sprind.wallet.authenticationlogic.controller.storage.MdvmRegistrationStorageController
 import org.sprind.wallet.authenticationlogic.provider.RwscaStorageController
+import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocation
 import org.sprind.wallet.businesslogic.controller.revocation.WalletRevocationStore
 import org.sprind.wallet.businesslogic.extensions.runSuspendCatching
 import org.sprind.wallet.corelogic.activity.ActivityLogRepository
@@ -50,10 +51,12 @@ interface WalletRevocationHandler {
     /**
      * Locks the wallet: flag, then notification, then selective wipe. Idempotent.
      *
+     * @param revocation the MDVM answer that confirmed the revocation, kept for the blocking screen.
+     *
      * Once started it runs to the end even if the caller is cancelled: callers run in screen
      * scopes that the lock itself may tear down.
      */
-    suspend fun lockWallet()
+    suspend fun lockWallet(revocation: WalletRevocation)
 
     /**
      * User-acknowledged reset from the blocking screen: re-runs the wipe defensively (a crash
@@ -83,7 +86,7 @@ class WalletRevocationHandlerImpl(
     private val logController: LogController,
 ) : WalletRevocationHandler {
 
-    override suspend fun lockWallet() = withContext(Dispatchers.IO + NonCancellable) {
+    override suspend fun lockWallet(revocation: WalletRevocation) = withContext(Dispatchers.IO + NonCancellable) {
         if (store.isRevoked()) {
             logController.d(TAG) { "Wallet already locked; ignoring repeated lock request" }
             return@withContext
@@ -91,7 +94,7 @@ class WalletRevocationHandlerImpl(
 
         // Flag first: if anything below fails or the process dies, the wallet is still locked
         // and resetAfterRevocation() re-runs the wipe.
-        store.markRevoked()
+        store.markRevoked(revocation)
 
         runSuspendCatching { notificationManager.postRevocationNotification() }
             .onFailure { logController.e(TAG, it) }
